@@ -643,3 +643,42 @@ it.each(["REST", "MCP"])(
     });
   },
 );
+
+it.each([
+  "/",
+  "/health",
+  "/server.json",
+  "/.well-known/mcp.json",
+  "/robots.txt",
+  "/sitemap.xml",
+  "/icon.svg",
+  "/style.css",
+  "/app.js",
+  "/import.js",
+  "/sample.json",
+  "/api/v1/credits/balance",
+])("HEAD %s returns GET metadata without a body", async (path) => {
+  const get = await exports.default.fetch(origin + path);
+  const head = await exports.default.fetch(origin + path, { method: "HEAD" });
+  expect(head.status).toBe(200);
+  expect(await head.text()).toBe("");
+  expect(head.headers.get("content-type")).toBeTruthy();
+  for (const header of [
+    "content-type",
+    "cache-control",
+    "etag",
+    "content-security-policy",
+  ])
+    expect(head.headers.get(header)).toBe(get.headers.get(header));
+  if (path === "/")
+    expect(head.headers.get("content-security-policy")).toContain(
+      "script-src 'self'",
+    );
+});
+
+it("keeps HEAD /mcp POST-only", async () => {
+  const head = await exports.default.fetch(origin + "/mcp", { method: "HEAD" });
+  expect(head.status).toBe(405);
+  expect(head.headers.get("allow")).toBe("POST");
+  expect(await head.text()).toBe("");
+});

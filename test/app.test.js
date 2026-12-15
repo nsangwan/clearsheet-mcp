@@ -147,3 +147,21 @@ it("flags the preloaded workbook through formatting but not after editing", asyn
     "X-ClearSheet-Sample",
   );
 });
+
+it("verifies and compiles imported data without the sample flag even for identical workbooks", async () => {
+  const workbook = {
+    sheets: [{ name: "Data", header: true, rows: [["Name"], ["Tea"]] }],
+  };
+  const { $, request } = await openApp(() => Response.json(workbook));
+  $("#import-dialog").close = vi.fn();
+  $("#paste").value = "Name\nTea";
+  await $("#import-form").onsubmit({ preventDefault() {} });
+  expect($("#state").textContent).toBe("✓ Verified");
+  expect(JSON.parse($("#spec").value)).toEqual(workbook);
+  await $("#compile").onclick();
+  expect(request).toHaveBeenCalledTimes(2);
+  for (const [options] of request.mock.calls)
+    expect(options.headers).not.toHaveProperty("X-ClearSheet-Sample");
+  await $("#sample").onclick();
+  expect(request.mock.calls[2][0].headers["X-ClearSheet-Sample"]).toBe("1");
+});

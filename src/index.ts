@@ -33,8 +33,16 @@ async function bodyText(req: Request) {
     }
   return text + decoder.decode();
 }
-export default {
-  async fetch(request, env, ctx) {
+const worker = {
+  async fetch(request, env, ctx): Promise<Response> {
+    if (request.method === "HEAD") {
+      const get = await worker.fetch(
+        new Request(request, { method: "GET" }),
+        env,
+        ctx,
+      );
+      return new Response(null, get);
+    }
     const url = new URL(request.url),
       path = url.pathname,
       method = request.method;
@@ -59,7 +67,13 @@ export default {
           return res;
         }
         if (
-          ["/icon.svg", "/style.css", "/app.js", "/sample.json"].includes(path)
+          [
+            "/icon.svg",
+            "/style.css",
+            "/app.js",
+            "/import.js",
+            "/sample.json",
+          ].includes(path)
         )
           return env.ASSETS.fetch(request);
         if (path === "/health")
@@ -283,3 +297,5 @@ export default {
     }
   },
 } satisfies ExportedHandler<Env>;
+
+export default worker;

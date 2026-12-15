@@ -11,7 +11,7 @@
       src="https://ops.pistacks.com/beacon.js"
       data-app="clearsheet-mcp"
     ></script>
-    <script defer src="/app.js"></script>
+    <script type="module" src="/app.js"></script>
   </head>
   <body>
     <header>
@@ -92,7 +92,10 @@
       <section id="workbench">
         <div class="heading">
           <h2>Workbench</h2>
-          <button id="sample"><span>↳</span> Load Sample Spec</button>
+          <div class="sources">
+            <button id="import" aria-haspopup="dialog">Import CSV / TSV</button>
+            <button id="sample"><span>↳</span> Load Sample Spec</button>
+          </div>
         </div>
         <div class="desk">
           <div class="pane">
@@ -359,5 +362,38 @@ curl -sS -X POST https://clearsheet.pistacks.com/api/v1/compile \
       </div>
       <a href="/.well-known/mcp.json">MCP manifest ↗</a>
     </footer>
+    <dialog id="import-dialog" aria-labelledby="import-title">
+      <form id="import-form">
+        <h3 id="import-title">Import CSV / TSV</h3>
+        <label for="paste">Paste data with headers or choose a file</label>
+        <textarea
+          id="paste"
+          autofocus
+          spellcheck="false"
+          rows="5"
+          placeholder="Item,Amount&#10;Coffee,12&#10;Tea,8"
+        ></textarea>
+        <input
+          id="file"
+          type="file"
+          accept=".csv,.tsv"
+          aria-label="Choose CSV or TSV file"
+        />
+        <label class="sheet-name"
+          >Sheet name <input id="sheet-name" value="Data" maxlength="31"
+        /></label>
+        <label class="totals"
+          ><input id="totals" type="checkbox" checked /> Add =SUM() totals row
+          for numeric columns</label
+        >
+        <div id="import-error" role="alert"></div>
+        <div class="sources">
+          <button type="button" id="cancel-import">Cancel</button>
+          <button class="primary" id="convert">
+            Convert to Spec &amp; Verify (free)
+          </button>
+        </div>
+      </form>
+    </dialog>
   </body>
 </html>

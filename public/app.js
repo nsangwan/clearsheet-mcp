@@ -1,3 +1,5 @@
+import { toWorkbook } from "./import.js";
+
 const $ = (s) => document.querySelector(s),
   editor = $("#spec"),
   output = $("#output"),
@@ -153,9 +155,11 @@ async function loadSample() {
     const spec = JSON.parse(text);
     if (!Array.isArray(spec?.sheets) || !spec.sheets.length)
       throw new Error("Invalid sample spec.");
-    normalizedSample = JSON.stringify(spec);
     sample = text;
-    if (!editor.value) editor.value = text;
+    if (!editor.value) {
+      normalizedSample = JSON.stringify(spec);
+      editor.value = text;
+    }
     lines();
   } catch {
     statusBar.textContent =
@@ -168,10 +172,52 @@ async function loadSample() {
 $("#sample").onclick = async () => {
   if (sample === "{}") await loadSample();
   if (sample === "{}") return;
+  normalizedSample = JSON.stringify(JSON.parse(sample));
   editor.value = sample;
   editor.scrollLeft = editor.scrollTop = 0;
   lines();
   await run("verify");
+};
+const dialog = $("#import-dialog"),
+  paste = $("#paste"),
+  file = $("#file"),
+  importError = $("#import-error");
+$("#import").onclick = () => dialog.showModal();
+$("#cancel-import").onclick = () => dialog.close();
+file.onchange = async () => {
+  const selected = file.files[0];
+  if (!selected) return;
+  importError.textContent = "";
+  file.disabled = paste.disabled = $("#convert").disabled = true;
+  try {
+    if (selected.size > 512000) throw new Error("Choose a file under 512 KB.");
+    paste.value = await selected.text();
+  } catch (error) {
+    paste.value = "";
+    importError.textContent = error.message;
+  } finally {
+    file.value = "";
+    file.disabled = paste.disabled = $("#convert").disabled = false;
+  }
+};
+$("#import-form").onsubmit = async (event) => {
+  event.preventDefault();
+  importError.textContent = "";
+  try {
+    const spec = toWorkbook(
+      paste.value,
+      $("#sheet-name").value,
+      $("#totals").checked,
+    );
+    editor.value = JSON.stringify(spec, null, 2);
+    normalizedSample = undefined;
+    editor.scrollLeft = editor.scrollTop = 0;
+    lines();
+    dialog.close();
+    await run("verify");
+  } catch (error) {
+    importError.textContent = error.message;
+  }
 };
 $("#verify").onclick = () => run("verify");
 $("#compile").onclick = () => run("compile");
@@ -223,14 +269,16 @@ $("#switch").onclick = () => {
     $("#feedback").textContent =
       "Use 16–256 letters, digits, dots, underscores or hyphens.";
 };
-$("form").onsubmit = async (e) => {
+$("#credits form").onsubmit = async (e) => {
   e.preventDefault();
   try {
-    const r = await api("credits/redeem", { licenseKey: $("input").value });
+    const r = await api("credits/redeem", {
+      licenseKey: $("#credits input").value,
+    });
     $("#message").textContent = r.creditsAdded
       ? "Added " + r.creditsAdded + " credits."
       : "Already redeemed.";
-    $("input").value = "";
+    $("#credits input").value = "";
   } catch (e) {
     $("#message").textContent = e.message;
   }

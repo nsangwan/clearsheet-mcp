@@ -18,6 +18,7 @@ export type OpsEventPayload =
         | "pageview"
         | "sample_run"
         | "own_data_success"
+        | "own_data_compile_success"
         | "real_run"
         | "mcp_call"
         | "upgrade_click"
@@ -255,7 +256,11 @@ export async function reportOps(
     if (internal !== null && internal !== undefined)
       headers["X-PiStack-Internal"] = internal;
     if (ua) headers["User-Agent"] = ua;
-    const referrer = request?.headers.get("referer");
+    // Workbook clients can include private workspace IDs in referrer paths.
+    const referrer =
+      event.route === "/mcp" || event.route.startsWith("/api/v1/")
+        ? null
+        : request?.headers.get("referer");
     const ref = referrer ? sanitizeRequestUrl(referrer) : null;
     if (ref) headers["Referer"] = ref;
 

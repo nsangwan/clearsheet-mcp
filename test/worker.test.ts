@@ -394,7 +394,22 @@ it("returns 402 without artifacts at exhaustion and allows free verification", a
       ledger.debit(Buffer.from(digest).toString("hex")),
     ),
   );
-  const r = await post("compile", sample, key);
+  const spy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response());
+  const headers = { "x-ops-telemetry-test": "1" };
+  const r = await request("/api/v1/compile", sample, key, headers);
+  const mcp = await request(
+    "/mcp",
+    toolCall("compile_verified_xlsx", sample),
+    key,
+    headers,
+  );
+  expect(JSON.parse(mcp.result.content[0].text)).toMatchObject({
+    error: "OUT_OF_CREDITS",
+    creditsCharged: 0,
+  });
+  expect(
+    spy.mock.calls.map(([, init]) => JSON.parse(String(init?.body)).stage),
+  ).toEqual(["real_run", "mcp_call", "real_run"]);
   expect(r).toMatchObject({
     status: 402,
     creditsCharged: 0,
@@ -512,44 +527,119 @@ it("offers a hero sample link and a runnable anonymous compile alongside client 
   ).toEqual(["sample_run"]);
 });
 
-it("counts only proven workbook successes across REST and MCP", async () => {
-  const spy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response());
-  const headers = { "x-ops-telemetry-test": "1", "X-PiStack-Internal": "1" };
-  const book = { sheets: [{ name: "Custom", rows: [[7, "=A1*2"]] }] };
-  await request("/api/v1/compile", sample, undefined, {
-    ...headers,
-    "X-ClearSheet-Sample": "1",
-  });
-  await request(
-    "/api/v1/chart",
-    { type: "bar", labels: ["A"], series: [{ name: "Units", values: [99] }] },
-    undefined,
-    headers,
-  );
-  await request("/api/v1/compile", book, undefined, headers);
-  await request(
-    "/mcp",
-    {
-      jsonrpc: "2.0",
-      id: 1,
-      method: "tools/call",
-      params: { name: "compile_verified_xlsx", arguments: book },
-    },
-    undefined,
-    headers,
-  );
-  expect(
-    spy.mock.calls.map(([, init]) => {
-      expect(new Headers(init?.headers).get("X-PiStack-Internal")).toBe("1");
-      return JSON.parse(String(init?.body)).stage;
-    }),
-  ).toEqual([
-    "sample_run",
-    "real_run",
-    "real_run",
-    "own_data_success",
-    "mcp_call",
-    "real_run",
-    "own_data_success",
-  ]);
-});
+function toolCall(name: string, input: unknown) {
+  return {
+    jsonrpc: "2.0",
+    id: 1,
+    method: "tools/call",
+    params: { name, arguments: input },
+  };
+}
+
+it.each(["REST", "MCP"])(
+  "isolates charged compile telemetry over %s",
+  async (transport) => {
+    const spy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response());
+    const key = crypto.randomUUID();
+    const book = {
+      sheets: [{ name: "PrivateSheet", rows: [[73491, "=A1*2"]] }],
+    };
+    const tools = {
+      compile: "compile_verified_xlsx",
+      verify: "verify_spreadsheet_formulas",
+      chart: "render_verified_svg_chart",
+      "credits/balance": "check_credit_balance",
+    };
+    const mcp = transport === "MCP";
+    async function checkEvents(
+      action: keyof typeof tools,
+      input: unknown,
+      stages: string[],
+      headers: Record<string, string> = {},
+    ) {
+      spy.mockClear();
+      const route = mcp ? "/mcp" : "/api/v1/" + action;
+      const response = await request(
+        route,
+        mcp ? toolCall(tools[action], input) : input,
+        key,
+        {
+          "x-ops-telemetry-test": "1",
+          Referer: origin + "/workspace/" + key,
+          ...headers,
+        },
+      );
+      const expected =
+        mcp && !response.error ? ["mcp_call", ...stages] : stages;
+      expect(
+        spy.mock.calls.map(([url, init]) => {
+          expect(url).toBe("https://ops.pistacks.com/v1/ingest");
+          const sent = new Headers(init?.headers);
+          expect(sent.get("X-PiStack-Internal")).toBe(
+            headers["X-PiStack-Internal"] ?? null,
+          );
+          expect(sent.has("Referer")).toBe(false);
+          expect(sent.has("Authorization")).toBe(false);
+          return JSON.parse(String(init?.body));
+        }),
+      ).toEqual(
+        expected.map((stage) => ({
+          app: "clearsheet-mcp",
+          kind: "funnel",
+          route,
+          stage,
+        })),
+      );
+      return mcp && response.result
+        ? JSON.parse(response.result.content[0].text)
+        : response;
+    }
+
+    const proven = ["real_run", "own_data_success"];
+    const compiled = [...proven, "own_data_compile_success"];
+    const result = await checkEvents("compile", book, compiled);
+    expect(result).toMatchObject({
+      ok: true,
+      creditsCharged: 1,
+      verification: { zeroErrorProof: true },
+      xlsxBase64: expect.stringMatching(/^UEs/),
+    });
+    await checkEvents("compile", book, compiled, { "X-PiStack-Internal": "1" });
+    expect(
+      await checkEvents("compile", book, ["sample_run"], {
+        "X-ClearSheet-Sample": "1",
+      }),
+    ).toMatchObject({ ok: true, creditsCharged: 1 });
+    await checkEvents("verify", book, proven);
+    const chart = {
+      type: "bar",
+      labels: ["A"],
+      series: [{ name: "Units", values: [99] }],
+    };
+    expect(await checkEvents("chart", { chart }, ["real_run"])).toMatchObject({
+      ok: true,
+    });
+    await checkEvents(
+      "chart",
+      { chart: sample.charts[0], sheets: sample.sheets },
+      proven,
+    );
+    expect(await checkEvents("credits/balance", undefined, [])).toMatchObject({
+      ok: true,
+    });
+    const invalid = await checkEvents(
+      "compile",
+      { sheets: [] },
+      mcp ? [] : ["real_run"],
+    );
+    expect(mcp ? invalid.error.code : invalid.status).toBe(mcp ? -32602 : 400);
+    const failed = {
+      sheets: [{ name: "PrivateSheet", cells: { A1: "=1/0" } }],
+    };
+    expect(await checkEvents("compile", failed, ["real_run"])).toMatchObject({
+      ok: false,
+      verification: { zeroErrorProof: false },
+      creditsCharged: 0,
+    });
+  },
+);

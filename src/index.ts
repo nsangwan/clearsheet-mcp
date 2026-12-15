@@ -175,8 +175,19 @@ export default {
         const sample = request.headers.get("X-ClearSheet-Sample") === "1";
         event(sample ? "sample_run" : "real_run");
         const result = await execute(action, input);
-        if (!sample && result.ok && result.verification?.zeroErrorProof)
+        if (
+          !sample &&
+          result.ok === true &&
+          result.verification?.zeroErrorProof === true
+        ) {
           event("own_data_success");
+          if (
+            action === "compile" &&
+            result.creditsCharged === 1 &&
+            result.xlsxBase64
+          )
+            event("own_data_compile_success");
+        }
         return result;
       }
       async function execute(

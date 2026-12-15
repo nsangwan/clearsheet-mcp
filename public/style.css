@@ -1,0 +1,404 @@
+* {
+  box-sizing: border-box;
+}
+body {
+  --line: #d9d8d0;
+  --ink: #111318;
+  --gold: #ffd400;
+  margin: 0;
+  background: #faf9f5;
+  color: var(--ink);
+  font:
+    15px/1.5 -apple-system,
+    BlinkMacSystemFont,
+    "Segoe UI",
+    Arial,
+    sans-serif;
+}
+main,
+nav,
+footer {
+  width: min(1120px, 92%);
+  margin: auto;
+}
+header {
+  border-bottom: 1px solid var(--line);
+}
+nav,
+.brand,
+.badge,
+.heading,
+.bar,
+.actions,
+.hero,
+form,
+footer,
+.packs a {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+nav {
+  height: 76px;
+  gap: 32px;
+  font-size: 14px;
+  font-weight: 550;
+}
+.brand {
+  margin-right: auto;
+  font-size: 23px;
+  font-weight: 750;
+  letter-spacing: -1px;
+  gap: 9px;
+}
+a {
+  color: inherit;
+  text-decoration: none;
+}
+a:hover {
+  text-decoration: underline;
+}
+.badge {
+  gap: 5px;
+  padding: 5px 13px;
+  border: 1px solid #cccac0;
+  border-radius: 30px;
+  background: white;
+}
+.coin {
+  color: #957000;
+  font-size: 18px;
+}
+.hero {
+  padding: 50px 0 46px;
+}
+.art {
+  width: 31%;
+  margin-right: 2%;
+}
+.eyebrow,
+small {
+  font:
+    600 12px ui-monospace,
+    monospace;
+  letter-spacing: 1.35px;
+  text-transform: uppercase;
+}
+.eyebrow i {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  background: var(--gold);
+  margin-right: 6px;
+}
+h1 {
+  font:
+    normal clamp(48px, 6vw, 84px)/1.08 Georgia,
+    serif;
+  letter-spacing: -0.055em;
+  margin: 12px 0 16px;
+}
+em {
+  position: relative;
+}
+em:after {
+  content: "";
+  position: absolute;
+  bottom: 6%;
+  left: 1%;
+  background: var(--gold);
+  width: 100%;
+  height: 10%;
+  transform: rotate(-2deg);
+  z-index: -1;
+}
+p {
+  color: #505356;
+  font-size: 17px;
+  line-height: 1.55;
+  max-width: 565px;
+  margin: 0 0 16px;
+}
+.hero p {
+  margin: 0;
+  font-size: 18px;
+}
+h2 {
+  font-size: 26px;
+  letter-spacing: -0.9px;
+  margin: 0;
+}
+.heading {
+  margin-bottom: 16px;
+}
+button,
+.download,
+input {
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  border-radius: 7px;
+  border: 1px solid #c9c9c3;
+  padding: 10px 15px;
+  background: white;
+  color: inherit;
+  cursor: pointer;
+}
+button:hover,
+.download:hover,
+.packs a:hover {
+  background: #fff6bf;
+}
+button:disabled {
+  opacity: 0.5;
+  cursor: wait;
+}
+button span {
+  margin-right: 6px;
+  font-size: 17px;
+  line-height: 1;
+}
+.desk,
+.lower,
+.packs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+}
+.desk {
+  border: 1px solid #c8c8c0;
+  border-radius: 12px;
+  overflow: hidden;
+  background: white;
+  box-shadow: 0 4px 10px #11131806;
+}
+.pane {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.pane + .pane {
+  border-left: 1px solid var(--line);
+}
+.bar {
+  background: #f4f3ee;
+  height: 54px;
+  border-bottom: 1px solid var(--line);
+  padding: 0 21px;
+}
+.bar b span {
+  font: bold 16px monospace;
+  margin-right: 7px;
+}
+.bar button {
+  font-size: 13px;
+  background: none;
+  padding: 4px;
+  border: none;
+  color: #575951;
+}
+.bar button:hover {
+  text-decoration: underline;
+}
+small {
+  font-size: 10px;
+  color: #686960;
+  letter-spacing: 1px;
+}
+.editor {
+  display: flex;
+  height: 350px;
+  padding: 18px 0;
+}
+textarea,
+#lines {
+  border: none;
+  resize: none;
+  flex: 1;
+  margin: 0;
+  font:
+    13px/1.74 Menlo,
+    Consolas,
+    monospace;
+  padding: 0 15px;
+  overflow: auto;
+  white-space: pre;
+  color: #21344e;
+}
+#lines {
+  flex: none;
+  text-align: right;
+  overflow: hidden;
+  color: #93958f;
+  border-right: 1px solid #efeee9;
+}
+.actions,
+#status {
+  min-height: 75px;
+  border-top: 1px solid var(--line);
+  padding: 14px 20px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.actions button {
+  flex: 1;
+  padding: 13px;
+}
+.primary,
+.download {
+  background: var(--gold);
+  border-color: #e9c200;
+}
+.primary span {
+  margin: 0 0 0 8px;
+}
+#output {
+  height: 350px;
+  overflow: auto;
+  padding: 24px 6%;
+  overflow-wrap: anywhere;
+}
+h3 {
+  font-size: 21px;
+  letter-spacing: -0.5px;
+  margin: 0;
+}
+.legend {
+  font-size: 13px;
+  color: #67685f;
+}
+.example {
+  font: 13px Arial;
+  margin-top: 12px;
+  width: 100%;
+}
+#output img {
+  width: 100%;
+  max-height: 220px;
+  display: block;
+}
+#output pre {
+  margin: 6px 0 0;
+  font-size: 12px;
+  white-space: pre-wrap;
+}
+#status,
+.note {
+  font-size: 14px;
+  color: #565952;
+}
+.note {
+  margin: 13px 0 60px;
+}
+#state.good {
+  color: #137053;
+}
+#state.bad {
+  color: #af3109;
+}
+.lower,
+footer {
+  border-top: 1px solid var(--line);
+  padding: 48px 0;
+}
+.lower {
+  grid-template-columns: 1fr 1.7fr;
+}
+.lower > div {
+  min-width: 0;
+}
+.lower p {
+  font-size: 16px;
+  margin-top: 14px;
+}
+.lower p:first-child {
+  margin-top: 0;
+}
+#snippet {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  padding: 20px;
+  background: #202328;
+  color: white;
+  border-radius: 8px;
+}
+.packs,
+form {
+  gap: 12px;
+}
+.packs a {
+  background: white;
+  border: 1px solid var(--line);
+  padding: 20px;
+  border-radius: 8px;
+}
+form input {
+  flex: 1;
+  min-width: 0;
+  cursor: text;
+}
+@media (max-width: 800px) {
+  .art,
+  nav > a:not(.brand, .badge) {
+    display: none;
+  }
+  .desk,
+  .lower {
+    grid-template-columns: 1fr;
+  }
+  .pane + .pane {
+    border: 0;
+    border-top: 1px solid var(--line);
+  }
+  .lower h2 {
+    margin-bottom: 24px;
+  }
+  .hero {
+    padding: 36px 0;
+  }
+  .hero p {
+    font-size: 16px;
+  }
+  nav {
+    gap: 6px;
+  }
+  .heading h2 {
+    font-size: 22px;
+  }
+  .packs a {
+    padding: 12px;
+    display: block;
+  }
+  .packs strong {
+    display: block;
+  }
+  .editor,
+  #output {
+    height: 300px;
+  }
+  .actions {
+    padding: 12px;
+  }
+  .actions button {
+    padding: 12px 6px;
+  }
+  .bar {
+    padding: 0 12px;
+  }
+  #lines {
+    padding: 0 8px;
+  }
+  .brand {
+    font-size: 20px;
+  }
+  .badge {
+    font-size: 12px;
+  }
+  .heading button {
+    padding: 10px;
+  }
+  .example {
+    max-height: 210px;
+  }
+}

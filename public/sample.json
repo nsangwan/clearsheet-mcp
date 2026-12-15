@@ -1,0 +1,26 @@
+{
+  "sheets": [
+    {
+      "name": "Revenue",
+      "header": true,
+      "autoFilter": true,
+      "columnWidths": [20, 18, 18, 18],
+      "rows": [
+        ["Quarter", "Sales", "Costs", "Profit"],
+        ["Q1", 42000, 26000, "=B2-C2"],
+        ["Q2", 58000, 30000, "=B3-C3"],
+        ["Q3", 51000, 28000, "=B4-C4"],
+        ["Q4", 76000, 40000, "=B5-C5"],
+        ["Total", "=SUM(B2:B5)", "=SUM(C2:C5)",
+          {"formula": "SUM(D2:D5)", "format": "currency", "bold": true}]
+      ]
+    }
+  ],
+  "assertions": [
+    {"label": "Profit reconciles", "formula": "Revenue!D6=Revenue!B6-Revenue!C6"}
+  ],
+  "charts": [
+    {"type": "bar", "title": "Quarterly revenue", "subtitle": "Sales in USD", "range": "Revenue!A1:B5"}
+  ],
+  "report": true
+}

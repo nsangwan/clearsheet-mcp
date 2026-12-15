@@ -1,0 +1,401 @@
+import { afterEach, expect, it, vi } from "vitest";
+import { env, exports } from "cloudflare:workers";
+import {
+  createExecutionContext,
+  waitOnExecutionContext,
+} from "cloudflare:test";
+import worker from "../src/index";
+import { organization_id, packs } from "../src/billing/polar";
+import sample from "../public/sample.json";
+afterEach(() => vi.restoreAllMocks());
+const origin = "https://clearsheet.example";
+async function request(
+  path: string,
+  data?: unknown,
+  key: string = crypto.randomUUID(),
+  headers: Record<string, string> = {},
+) {
+  const ctx = createExecutionContext();
+  const r = await worker.fetch(
+    new Request(origin + path, {
+      method: data === undefined ? "GET" : "POST",
+      headers: {
+        "content-type": "application/json",
+        Authorization: "Bearer " + key,
+        ...headers,
+      },
+      body: JSON.stringify(data),
+    }),
+    env,
+    ctx,
+  );
+  await waitOnExecutionContext(ctx);
+  return { status: r.status, ...(await r.json<any>()) };
+}
+const post = (action: string, data?: unknown, key?: string) =>
+  request("/api/v1/" + action, data, key);
+it.each([
+  ["IF(TRUE,42,UNKNOWN(1))", "#NAME?"],
+  ['"', "#VALUE!"],
+  ["1/0", "#DIV/0!"],
+  ["Missing!A1", "#REF!"],
+  ["XFE1", "#REF!"],
+  ["A1048577", "#REF!"],
+  ["#REF!", "#REF!"],
+  ["UNSUPPORTED(4)", "#NAME?"],
+  ["badname", "#NAME?"],
+  ['"bad"+1', "#VALUE!"],
+  ["VLOOKUP(123,B1:C2,2,FALSE)", "#N/A"],
+  ["10^999", "#NUM!"],
+  ["A1+1", "CS_CIRCULAR_REF"],
+])("rejects %s with no charge", async (formula, code) => {
+  const key = crypto.randomUUID();
+  const r = await post(
+    "compile",
+    { sheets: [{ name: "Test", cells: { A1: { formula } } }] },
+    key,
+  );
+  expect(r).toMatchObject({
+    ok: false,
+    verification: {
+      zeroErrorProof: false,
+      errors: [{ code, formula, cell: "Test!A1" }],
+    },
+    creditsCharged: 0,
+    creditsRemaining: 100,
+  });
+  expect(r.xlsxBase64).toBeUndefined();
+  expect((await post("credits/balance", undefined, key)).creditsRemaining).toBe(
+    100,
+  );
+});
+it("blocks billing on failed assertions", async () => {
+  const r = await post("compile", {
+    ...sample,
+    assertions: [
+      { label: "wrong", cell: "Revenue!B2", equals: 20 },
+      { label: "false", formula: "1=2" },
+    ],
+  });
+  expect(r).toMatchObject({
+    verification: {
+      zeroErrorProof: false,
+      assertions: [{ passed: false }, { passed: false }],
+    },
+    creditsCharged: 0,
+  });
+});
+it("verifies free, debits once, returns independently hashed bytes and printable report", async () => {
+  const key = crypto.randomUUID();
+  const v = await post("verify", sample, key);
+  expect(v).toMatchObject({
+    ok: true,
+    creditsCharged: 0,
+    creditsRemaining: 100,
+    values: { "Revenue!D6": 103000 },
+  });
+  expect(v.xlsxBase64).toBeUndefined();
+  const result = await post("compile", sample, key);
+  expect(result).toMatchObject({
+    ok: true,
+    creditsCharged: 1,
+    creditsRemaining: 99,
+    verification: { zeroErrorProof: true, formulaCount: 7 },
+  });
+  const bytes = Uint8Array.from(atob(result.xlsxBase64), (c) =>
+    c.charCodeAt(0),
+  );
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  expect(result.verification.checksumSha256).toBe(
+    Buffer.from(digest).toString("hex"),
+  );
+  expect(result.htmlReport).toContain(result.chartsSvg[0]);
+  expect(result.htmlReport).toContain("Verified");
+  expect((await post("credits/balance", undefined, key)).creditsRemaining).toBe(
+    99,
+  );
+});
+it("serializes concurrent debits without overdrawing", async () => {
+  const ledger = env.BILLING_LEDGER.getByName("race");
+  const results = await Promise.all(
+    Array.from({ length: 102 }, () => ledger.debit("test")),
+  );
+  expect(results.filter((r) => r === null)).toHaveLength(2);
+  expect(await ledger.balance("test")).toBe(0);
+});
+it("checks input and chart ranges before charging", async () => {
+  const key = crypto.randomUUID();
+  for (const data of [
+    { sheets: [] },
+    { ...sample, charts: [{ type: "bar", range: "Missing!A1:B3" }] },
+    { sheets: [{ name: "Test", cells: { A1: "=SUM(B1:B1000000)" } }] },
+  ]) {
+    expect(await post("compile", data, key)).toMatchObject({
+      status: 400,
+      creditsCharged: 0,
+    });
+  }
+  expect((await post("credits/balance", undefined, key)).creditsRemaining).toBe(
+    100,
+  );
+});
+it("serves explicit and verified chart data", async () => {
+  expect(
+    (
+      await post("chart", {
+        type: "bar",
+        labels: ["A"],
+        series: [{ name: "Units", values: [99] }],
+      })
+    ).svg,
+  ).toContain("Units");
+  expect(
+    (await post("chart", { chart: sample.charts[0], sheets: sample.sheets }))
+      .svg,
+  ).toContain("76,000");
+});
+it.each(["CS5H", "CS2K"] as const)(
+  "credits %s once across concurrent replays and workspaces",
+  async (prefix) => {
+    const pack = packs[prefix],
+      key = crypto.randomUUID(),
+      licenseKey = prefix + "-test";
+    const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
+      Response.json({
+        status: "granted",
+        organization_id,
+        product_id: pack.product,
+      }),
+    );
+    const claim = () => post("credits/redeem", { licenseKey }, key);
+    const results = await Promise.all([claim(), claim()]);
+    expect(results.map((r) => r.creditsAdded).sort()).toEqual([
+      0,
+      pack.credits,
+    ]);
+    expect(fetch.mock.calls[0][0]).toBe(
+      "https://api.polar.sh/v1/customer-portal/license-keys/validate",
+    );
+    expect(JSON.parse(String(fetch.mock.calls[0][1]?.body))).toEqual({
+      key: licenseKey,
+      organization_id,
+    });
+    expect((await claim()).creditsRemaining).toBe(100 + pack.credits);
+    expect((await post("credits/redeem", { licenseKey })).status).toBe(409);
+  },
+);
+it.each([
+  { status: "revoked" },
+  { status: "granted", organization_id: "other" },
+  { status: "granted", product_id: "wrong" },
+  { status: "granted", expires_at: "2000-01-01" },
+])("rejects invalid Polar response %j", async (data) => {
+  vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json(data));
+  expect(
+    await post("credits/redeem", { licenseKey: "CS5H-invalid" }),
+  ).toMatchObject({ status: 400, error: "INVALID_LICENSE_KEY" });
+});
+it("rejects unsigned webhooks", async () => {
+  expect((await request("/api/webhooks/polar", {})).status).toBe(401);
+});
+it("separates sample, failed real and successful real events and forwards internal header", async () => {
+  const spy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response());
+  const run = (data: unknown, sample = false) =>
+    request("/api/v1/verify", data, "test", {
+      "X-PiStack-Internal": "1",
+      "x-ops-telemetry-test": "1",
+      "X-ClearSheet-Sample": sample ? "1" : "0",
+    });
+  await run(sample, true);
+  await run({ sheets: [{ name: "S", cells: { A1: "=1/0" } }] });
+  await run({ sheets: [{ name: "S", cells: { A1: 20 } }] });
+  expect(
+    spy.mock.calls.map(([url, init]) => {
+      expect(url).toBe("https://ops.pistacks.com/v1/ingest");
+      expect(new Headers(init?.headers).get("X-PiStack-Internal")).toBe("1");
+      return JSON.parse(String(init?.body)).stage;
+    }),
+  ).toEqual(["sample_run", "real_run", "real_run", "own_data_success"]);
+});
+it("supports MCP initialization, tool discovery and all calls over HTTP", async () => {
+  const key = crypto.randomUUID();
+  const rpc = (method: string, params = {}) =>
+    request("/mcp", { jsonrpc: "2.0", id: 1, method, params }, key);
+  expect(
+    (await rpc("initialize", { protocolVersion: "2025-06-18" })).result
+      .protocolVersion,
+  ).toBe("2025-06-18");
+  const list = (await rpc("tools/list")).result.tools;
+  expect(list).toHaveLength(4);
+  for (const t of list) {
+    expect(t.annotations.readOnlyHint).toBe(!t.name.startsWith("compile"));
+    const args = t.name.startsWith("check")
+      ? {}
+      : t.name.startsWith("render")
+        ? { chart: sample.charts[0], sheets: sample.sheets }
+        : sample;
+    const r = await rpc("tools/call", { name: t.name, arguments: args });
+    expect(JSON.parse(r.result.content[0].text).ok).toBe(true);
+  }
+  expect((await rpc("tools/call", { name: "invalid" })).error.code).toBe(
+    -32602,
+  );
+});
+it("serves discovery routes and accepts notifications without response bodies", async () => {
+  for (const path of [
+    "/",
+    "/health",
+    "/icon.svg",
+    "/robots.txt",
+    "/sitemap.xml",
+    "/server.json",
+    "/.well-known/mcp.json",
+  ])
+    expect((await exports.default.fetch(origin + path)).status, path).toBe(200);
+  const r = await exports.default.fetch(origin + "/mcp", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      method: "notifications/initialized",
+    }),
+  });
+  expect(r.status).toBe(202);
+});
+
+it("accepts signed Polar orders only once and never grants a second entitlement via webhook", async () => {
+  const secret = "local-test-only",
+    timestamp = String(Math.floor(Date.now() / 1000)),
+    id = crypto.randomUUID();
+  const body = JSON.stringify({
+    type: "order.paid",
+    data: { id, organization_id, product_id: packs.CS5H.product },
+  });
+  const enc = new TextEncoder();
+  const key = await crypto.subtle.importKey(
+    "raw",
+    enc.encode(secret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
+  const mac = await crypto.subtle.sign(
+    "HMAC",
+    key,
+    enc.encode(id + "." + timestamp + "." + body),
+  );
+  const headers = {
+    "webhook-id": id,
+    "webhook-timestamp": timestamp,
+    "webhook-signature":
+      "v1," + btoa(String.fromCharCode(...new Uint8Array(mac))),
+    "x-ops-telemetry-test": "1",
+  };
+  const spy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response());
+  async function send(raw: string) {
+    const ctx = createExecutionContext();
+    const result = await worker.fetch(
+      new Request(origin + "/api/webhooks/polar", {
+        method: "POST",
+        body: raw,
+        headers,
+      }),
+      Object.assign(Object.create(env), { POLAR_WEBHOOK_SECRET: secret }),
+      ctx,
+    );
+    await waitOnExecutionContext(ctx);
+    return result.status;
+  }
+  expect(await send(body + " ")).toBe(401);
+  expect(await send(body)).toBe(200);
+  expect(await send(body)).toBe(200);
+  expect(spy).toHaveBeenCalledTimes(1);
+  expect(JSON.parse(String(spy.mock.calls[0][1]?.body)).stage).toBe(
+    "checkout_paid",
+  );
+});
+it("tracks anonymous callers by IP independently", async () => {
+  const run = (ip: string) =>
+    exports.default
+      .fetch(origin + "/api/v1/compile", {
+        method: "POST",
+        headers: { "content-type": "application/json", "CF-Connecting-IP": ip },
+        body: JSON.stringify({ sheets: [{ name: "S", rows: [[2]] }] }),
+      })
+      .then((r) => r.json<{ creditsRemaining: number }>());
+  expect((await run("192.0.2.10")).creditsRemaining).toBe(99);
+  expect((await run("192.0.2.10")).creditsRemaining).toBe(98);
+  expect((await run("192.0.2.11")).creditsRemaining).toBe(99);
+});
+it("returns 402 without artifacts at exhaustion and allows free verification", async () => {
+  const key = crypto.randomUUID();
+  const ledger = env.BILLING_LEDGER.getByName("global-v1");
+  const digest = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode("key:" + key),
+  );
+  await Promise.all(
+    Array.from({ length: 100 }, () =>
+      ledger.debit(Buffer.from(digest).toString("hex")),
+    ),
+  );
+  const r = await post("compile", sample, key);
+  expect(r).toMatchObject({
+    status: 402,
+    creditsCharged: 0,
+    creditsRemaining: 0,
+  });
+  expect(r.xlsxBase64).toBeUndefined();
+  expect(await post("verify", sample, key)).toMatchObject({
+    ok: true,
+    creditsRemaining: 0,
+  });
+});
+it("separates invalid Polar credentials from retryable service failures", async () => {
+  const fetch = vi
+    .spyOn(globalThis, "fetch")
+    .mockResolvedValueOnce(new Response(null, { status: 404 }))
+    .mockResolvedValueOnce(new Response(null, { status: 429 }));
+  const send = () => post("credits/redeem", { licenseKey: "CS5H-test" });
+  expect((await send()).status).toBe(400);
+  expect((await send()).status).toBe(503);
+  expect(fetch).toHaveBeenCalledTimes(2);
+});
+it("rejects cross-origin browser calls to MCP before executing tools", async () => {
+  expect(
+    (
+      await request(
+        "/mcp",
+        { jsonrpc: "2.0", id: 2, method: "initialize" },
+        "test",
+        { Origin: "https://other.example" },
+      )
+    ).status,
+  ).toBe(403);
+});
+it("provides recursive MCP parameter descriptions without introducing fake properties", async () => {
+  const response = await exports.default.fetch(
+    origin + "/.well-known/mcp.json",
+  );
+  const manifest = await response.json<{ tools: { inputSchema: object }[] }>();
+  function visit(node: any) {
+    if (!node || typeof node !== "object") return;
+    for (const child of Object.values(node.properties ?? {}) as any[]) {
+      expect(child.description).toBeTruthy();
+      visit(child);
+    }
+    for (const child of node.anyOf ?? []) visit(child);
+    if (node.items) visit(node.items);
+    if (node.additionalProperties) visit(node.additionalProperties);
+  }
+  for (const tool of manifest.tools) visit(tool.inputSchema);
+});
+it("rejects unsupported MCP protocol versions", async () => {
+  const r = await request(
+    "/mcp",
+    { jsonrpc: "2.0", id: 1, method: "ping" },
+    "local",
+    { "MCP-Protocol-Version": "unsupported" },
+  );
+  expect(r.status).toBe(400);
+});

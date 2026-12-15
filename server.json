@@ -1,0 +1,27 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.nsangwan/clearsheet-mcp",
+  "title": "ClearSheet",
+  "description": "Verify spreadsheet formulas and assertions, compile cached Excel workbooks and render SVG charts.",
+  "version": "1.0.0",
+  "websiteUrl": "https://clearsheet.pistacks.com",
+  "icons": [
+    {
+      "src": "https://clearsheet.pistacks.com/icon.svg",
+      "mimeType": "image/svg+xml",
+      "sizes": [
+        "any"
+      ]
+    }
+  ],
+  "repository": {
+    "url": "https://github.com/nsangwan/clearsheet-mcp",
+    "source": "github"
+  },
+  "remotes": [
+    {
+      "type": "streamable-http",
+      "url": "https://clearsheet.pistacks.com/mcp"
+    }
+  ]
+}

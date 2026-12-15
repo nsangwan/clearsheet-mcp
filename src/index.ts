@@ -1,0 +1,272 @@
+export { BillingLedgerDO } from "./billing/ledger-do";
+import { validate, packs, organization_id } from "./billing/polar";
+import { verifyWebhookHmac } from "./billing/webhooks";
+import { emitOps, OPS_APP, type OpsEventPayload } from "./opsTelemetry";
+import { verify } from "./engine/evaluator";
+import { check, workbook } from "./engine/spec";
+import { render, report } from "./engine/chartRenderer";
+import { hash, writeXlsx } from "./engine/xlsxWriter";
+import {
+  rpc,
+  supported,
+  manifest,
+  badInput,
+  chartInput,
+  type Action,
+} from "./mcp";
+import server from "../server.json";
+import { z } from "zod";
+const root = server.websiteUrl;
+const json = (data: unknown, status = 200) =>
+  Response.json(data, { status, headers: { "Cache-Control": "no-store" } });
+const failure = (error: string, status = 400) =>
+  json({ ok: false, error, creditsCharged: 0 }, status);
+async function bodyText(req: Request) {
+  const decoder = new TextDecoder();
+  let size = 0,
+    text = "";
+  if (req.body)
+    for await (const b of req.body) {
+      size += b.byteLength;
+      check(size <= 512000, "Request exceeds 512 KB");
+      text += decoder.decode(b, { stream: true });
+    }
+  return text + decoder.decode();
+}
+export default {
+  async fetch(request, env, ctx) {
+    const url = new URL(request.url),
+      path = url.pathname,
+      method = request.method;
+    const event = (
+      stage: Extract<OpsEventPayload, { kind: "funnel" }>["stage"],
+    ) =>
+      emitOps(ctx, request, {
+        app: OPS_APP,
+        kind: "funnel",
+        stage,
+        route: path,
+      });
+    try {
+      if (method === "GET") {
+        if (path === "/") {
+          event("pageview");
+          const page = await env.ASSETS.fetch(new URL("/index.html", url));
+          const res = new Response(page.body, page);
+          res.headers.set(
+            "Content-Security-Policy",
+            "default-src 'self'; img-src 'self' blob:; object-src 'none'; frame-ancestors 'none'; base-uri 'none'",
+          );
+          return res;
+        }
+        if (
+          ["/icon.svg", "/style.css", "/app.js", "/sample.json"].includes(path)
+        )
+          return env.ASSETS.fetch(request);
+        if (path === "/health")
+          return json({ ok: true, version: server.version });
+        if (path === "/server.json") return json(server);
+        if (path === "/.well-known/mcp.json") return json(manifest);
+        if (path === "/robots.txt")
+          return new Response(
+            "User-agent: *\nAllow: /\nSitemap: " + root + "/sitemap.xml",
+          );
+        if (path === "/sitemap.xml")
+          return new Response(
+            '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>' +
+              root +
+              "/</loc></url></urlset>",
+            { headers: { "content-type": "application/xml" } },
+          );
+        if (path !== "/api/v1/credits/balance" && path !== "/mcp")
+          return failure("Not found", 404);
+      }
+      if (path === "/mcp" && method !== "POST")
+        return new Response(null, { status: 405, headers: { Allow: "POST" } });
+      const origin = request.headers.get("Origin");
+      if (origin && origin !== url.origin && origin !== root)
+        return failure("Origin rejected", 403);
+      const version = request.headers.get("MCP-Protocol-Version");
+      if (path === "/mcp" && version && !supported.includes(version))
+        return failure("Unsupported MCP protocol version");
+      const ledger = env.BILLING_LEDGER.getByName("global-v1");
+      if (method === "POST" && path === "/api/webhooks/polar") {
+        const rawBody = await bodyText(request);
+        if (
+          !env.POLAR_WEBHOOK_SECRET ||
+          !(await verifyWebhookHmac({
+            rawBody,
+            headers: request.headers,
+            secret: env.POLAR_WEBHOOK_SECRET,
+            directHeaderName: "x-polar-signature",
+          }))
+        )
+          return failure("Invalid signature", 401);
+        const { type, data } = JSON.parse(rawBody);
+        if (
+          type === "order.paid" &&
+          data?.id &&
+          Object.values(packs).some((p) => p.product === data.product_id) &&
+          (!data.organization_id || data.organization_id === organization_id) &&
+          (await ledger.recordOrder(data.id))
+        )
+          event("checkout_paid");
+        return json({ ok: true });
+      }
+      const token =
+        request.headers
+          .get("Authorization")
+          ?.match(/^Bearer\s+(\S{1,256})$/i)?.[1] ??
+        request.headers.get("X-Client-Key");
+      if (request.headers.has("Authorization") && !token)
+        return failure("Expected a bearer token", 401);
+      const id = await hash(
+        token
+          ? "key:" + token
+          : "ip:" + (request.headers.get("CF-Connecting-IP") || "local"),
+      );
+      const balance = () => ledger.balance(id);
+      if (method === "GET")
+        return json({ ok: true, creditsRemaining: await balance() });
+      if (method !== "POST") return failure("POST required", 405);
+      if (
+        !request.headers
+          .get("content-type")
+          ?.toLowerCase()
+          .startsWith("application/json")
+      )
+        return failure("Expected application/json", 415);
+      const raw = await bodyText(request);
+      let body;
+      try {
+        body = JSON.parse(raw);
+      } catch {
+        if (path === "/mcp")
+          return json(
+            {
+              jsonrpc: "2.0",
+              id: null,
+              error: { code: -32700, message: "Parse error" },
+            },
+            400,
+          );
+        return failure("Invalid JSON");
+      }
+      if (path === "/api/v1/credits/redeem") {
+        if (!token)
+          return failure("Provide a private workspace token for paid credits");
+        const { licenseKey } = z
+          .object({ licenseKey: z.string().trim() })
+          .parse(body);
+        const license = await validate(licenseKey, env);
+        if (!license) return failure("INVALID_LICENSE_KEY");
+        if (license === "unavailable") return failure("POLAR_UNAVAILABLE", 503);
+        const { conflict, ...result } = await ledger.redeem(
+          id,
+          license.id,
+          license.amount,
+        );
+        return conflict
+          ? failure("Already redeemed in another workspace", 409)
+          : json({ ok: true, ...result });
+      }
+      async function run(action: Action, input: unknown) {
+        if (action === "balance")
+          return { ok: true, creditsRemaining: await balance() };
+        const sample = request.headers.get("X-ClearSheet-Sample") === "1";
+        event(sample ? "sample_run" : "real_run");
+        const success = () => {
+          if (!sample) event("own_data_success");
+        };
+        if (action === "chart") {
+          const { chart, sheets, asOf, assertions } = chartInput.parse(input);
+          check(sheets || !assertions, "Assertions require worksheets");
+          const book = sheets
+            ? verify({ sheets, asOf, assertions })
+            : undefined;
+          if (book && !book.verification.zeroErrorProof)
+            return {
+              ok: false,
+              verification: book.verification,
+              creditsCharged: 0,
+            };
+          const svg = render(chart, book);
+          success();
+          return {
+            ok: true,
+            svg,
+            creditsCharged: 0,
+            verification: book?.verification,
+          };
+        }
+        const spec = workbook.parse(input),
+          book = verify(spec),
+          { verification } = book;
+        const ok = verification.zeroErrorProof;
+        if (action === "verify" || !ok) {
+          if (ok) success();
+          return {
+            ok,
+            verification,
+            values: book.values,
+            creditsCharged: 0,
+            creditsRemaining: await balance(),
+          };
+        }
+        const chartsSvg = (spec.charts ?? []).map((c) => render(c, book));
+        const bytes = writeXlsx(book);
+        verification.checksumSha256 = await hash(bytes);
+        const htmlReport = spec.report ? report(book, chartsSvg) : null;
+        let binary = "";
+        for (let i = 0; i < bytes.length; i += 16384)
+          binary += String.fromCharCode(...bytes.subarray(i, i + 16384));
+        const xlsxBase64 = btoa(binary);
+        const remaining = await ledger.debit(id);
+        if (remaining === null)
+          return {
+            ok: false,
+            error: "OUT_OF_CREDITS",
+            verification,
+            creditsCharged: 0,
+            creditsRemaining: 0,
+          };
+        success();
+        return {
+          ok: true,
+          verification,
+          creditsCharged: 1,
+          creditsRemaining: remaining,
+          xlsxBase64,
+          chartsSvg,
+          htmlReport,
+        };
+      }
+      if (path === "/mcp")
+        return await rpc(body, (action, input) => {
+          event("mcp_call");
+          return run(action, input);
+        });
+      const action = path.replace(/^\/api\/v1\//, "");
+      if (action !== "compile" && action !== "verify" && action !== "chart")
+        return failure("Not found", 404);
+      const result = await run(
+        action,
+        action === "chart" && !body?.chart ? { chart: body } : body,
+      );
+      return json(result, "error" in result ? 402 : 200);
+    } catch (e) {
+      try {
+        return failure(badInput(e));
+      } catch {
+        emitOps(ctx, request, {
+          app: OPS_APP,
+          kind: "error",
+          route: path,
+          errorName: "WorkerError",
+          message: "Request failed",
+        });
+        return failure("Service unavailable", 503);
+      }
+    }
+  },
+} satisfies ExportedHandler<Env>;

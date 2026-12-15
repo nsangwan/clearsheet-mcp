@@ -198,6 +198,57 @@ it.each([
 it("rejects unsigned webhooks", async () => {
   expect((await request("/api/webhooks/polar", {})).status).toBe(401);
 });
+it("leaves landing page telemetry to the browser under a restricted CSP", async () => {
+  const spy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response());
+  const ctx = createExecutionContext();
+  const response = await worker.fetch(
+    new Request(origin + "/", { headers: { "x-ops-telemetry-test": "1" } }),
+    env,
+    ctx,
+  );
+  await waitOnExecutionContext(ctx);
+  expect(spy).not.toHaveBeenCalled();
+  expect(response.status).toBe(200);
+  const csp = response.headers.get("Content-Security-Policy");
+  expect(csp).toContain("script-src 'self' https://ops.pistacks.com");
+  expect(csp).toContain("connect-src 'self' https://ops.pistacks.com");
+  expect(csp).not.toContain("unsafe-inline");
+});
+
+it("links each credit pack to its tracking context and lists agent integrations", async () => {
+  const response = await exports.default.fetch(origin + "/");
+  const skill = "https://clawhub.ai/nsangwan/skills/clearsheet-mcp";
+  const selectors = [
+    'head script[defer][src="https://ops.pistacks.com/beacon.js"][data-app="clearsheet-mcp"]',
+    `#connect a[href="${skill}"]`,
+    `footer a[href="${skill}"]`,
+    'footer a[href="https://glama.ai/mcp/connectors/io.github.nsangwan/clearsheet-mcp"]',
+    'footer a[href="https://registry.modelcontextprotocol.io/v0.1/servers/io.github.nsangwan%2Fclearsheet-mcp/versions/latest"]',
+    'footer a[href="https://pistacks.com"]',
+  ];
+  for (const [pack, id] of Object.entries({
+    cs5h: "nQPtlPd2Yfnh5jXgud3w40IdkbroAqFWbrcL22pDYzD",
+    cs2k: "ebjKwyJwdeOWCcf34TpxpDx8QL5cjC9p0Hezs2kQp1J",
+  })) {
+    selectors.push(
+      `#credits a[href="https://buy.polar.sh/polar_cl_${id}"][data-ops-upgrade][data-ops-stage="upgrade_click"][data-ops-context="credits:${pack}"][target="_blank"][rel="noopener noreferrer"]`,
+    );
+  }
+  const missing = new Set(selectors);
+  const html = new HTMLRewriter();
+  for (const selector of selectors) {
+    html.on(selector, {
+      element() {
+        missing.delete(selector);
+      },
+    });
+  }
+  expect(await html.transform(response).text()).toContain(
+    "npx clawhub install nsangwan/clearsheet-mcp",
+  );
+  expect([...missing]).toEqual([]);
+});
+
 it("separates sample, failed real and successful real events and forwards internal header", async () => {
   const spy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response());
   const run = (data: unknown, sample = false) =>

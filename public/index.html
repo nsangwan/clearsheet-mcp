@@ -6,6 +6,11 @@
     <title>ClearSheet — Formula-verified Excel for agents</title>
     <link rel="icon" href="/icon.svg" />
     <link rel="stylesheet" href="/style.css" />
+    <script
+      defer
+      src="https://ops.pistacks.com/beacon.js"
+      data-app="clearsheet-mcp"
+    ></script>
     <script defer src="/app.js"></script>
   </head>
   <body>
@@ -163,6 +168,13 @@
 {"mcpServers":{"clearsheet":{"url":"https://clearsheet.pistacks.com/mcp"}}}</pre>
           <button id="copy">Copy config</button>
           <p>
+            Install the skill from
+            <a href="https://clawhub.ai/nsangwan/skills/clearsheet-mcp"
+              >ClawHub ↗</a
+            >
+          </p>
+          <pre>npx clawhub install nsangwan/clearsheet-mcp</pre>
+          <p>
             For REST, POST the spec to <code>/api/v1/verify</code> or
             <code>/api/v1/compile</code>. Send your private workspace key as a
             Bearer token to share this balance with your agent.
@@ -182,9 +194,19 @@
           <div class="packs">
             <a
               href="https://buy.polar.sh/polar_cl_nQPtlPd2Yfnh5jXgud3w40IdkbroAqFWbrcL22pDYzD"
+              data-ops-upgrade
+              data-ops-stage="upgrade_click"
+              data-ops-context="credits:cs5h"
+              target="_blank"
+              rel="noopener noreferrer"
               >500 credits <strong>$10 ↗</strong></a
             ><a
               href="https://buy.polar.sh/polar_cl_ebjKwyJwdeOWCcf34TpxpDx8QL5cjC9p0Hezs2kQp1J"
+              data-ops-upgrade
+              data-ops-stage="upgrade_click"
+              data-ops-context="credits:cs2k"
+              target="_blank"
+              rel="noopener noreferrer"
               >2,000 credits <strong>$29 ↗</strong></a
             >
           </div>
@@ -206,7 +228,21 @@
       </section>
     </main>
     <footer>
-      ClearSheet by PiStack <a href="/.well-known/mcp.json">MCP manifest ↗</a>
+      <span>ClearSheet</span>
+      <div class="listings">
+        <span>Listed on</span>
+        <a
+          href="https://registry.modelcontextprotocol.io/v0.1/servers/io.github.nsangwan%2Fclearsheet-mcp/versions/latest"
+          >Official MCP Registry</a
+        >
+        <a
+          href="https://glama.ai/mcp/connectors/io.github.nsangwan/clearsheet-mcp"
+          >Glama</a
+        >
+        <a href="https://clawhub.ai/nsangwan/skills/clearsheet-mcp">ClawHub</a>
+        <a href="https://pistacks.com">PiStack</a>
+      </div>
+      <a href="/.well-known/mcp.json">MCP manifest ↗</a>
     </footer>
   </body>
 </html>

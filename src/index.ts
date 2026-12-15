@@ -50,12 +50,11 @@ export default {
     try {
       if (method === "GET") {
         if (path === "/") {
-          event("pageview");
           const page = await env.ASSETS.fetch(new URL("/index.html", url));
           const res = new Response(page.body, page);
           res.headers.set(
             "Content-Security-Policy",
-            "default-src 'self'; img-src 'self' blob:; object-src 'none'; frame-ancestors 'none'; base-uri 'none'",
+            "default-src 'self'; script-src 'self' https://ops.pistacks.com; connect-src 'self' https://ops.pistacks.com; img-src 'self' blob:; object-src 'none'; frame-ancestors 'none'; base-uri 'none'",
           );
           return res;
         }

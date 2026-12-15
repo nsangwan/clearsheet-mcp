@@ -315,7 +315,19 @@ footer {
 .lower p:first-child {
   margin-top: 0;
 }
-#snippet {
+.listings {
+  display: flex;
+}
+footer,
+.listings {
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  font-size: 14px;
+}
+.listings span {
+  color: #565952;
+}
+.lower pre {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   padding: 20px;
@@ -339,6 +351,9 @@ form input {
   cursor: text;
 }
 @media (max-width: 800px) {
+  .listings span {
+    width: 100%;
+  }
   .art,
   nav > a:not(.brand, .badge) {
     display: none;

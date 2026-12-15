@@ -183,7 +183,34 @@ async function copy(value) {
     $("#feedback").textContent = "Clipboard access unavailable.";
   }
 }
-$("#copy").onclick = () => copy($("#snippet").textContent);
+const tabs = Array.from(document.querySelectorAll('#connect [role="tab"]'));
+tabs.forEach((tab, index) => {
+  tab.onclick = () => {
+    for (const item of tabs) {
+      const selected = item === tab;
+      item.setAttribute("aria-selected", String(selected));
+      item.tabIndex = selected ? 0 : -1;
+      $("#" + item.getAttribute("aria-controls")).hidden = !selected;
+    }
+    $("#feedback").textContent = "";
+  };
+  tab.onkeydown = (event) => {
+    const next = {
+      ArrowRight: (index + 1) % tabs.length,
+      ArrowLeft: (index + tabs.length - 1) % tabs.length,
+      Home: 0,
+      End: tabs.length - 1,
+    }[event.key];
+    if (next === undefined) return;
+    event.preventDefault();
+    tabs[next].focus();
+    tabs[next].click();
+  };
+});
+document.querySelectorAll("[data-copy]").forEach((button) => {
+  button.onclick = () =>
+    copy(button.parentElement.querySelector("pre").textContent);
+});
 $("#key").onclick = () => copy(key);
 $("#switch").onclick = () => {
   const value = prompt(

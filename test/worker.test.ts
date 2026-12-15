@@ -212,6 +212,10 @@ it("leaves landing page telemetry to the browser under a restricted CSP", async 
   const csp = response.headers.get("Content-Security-Policy");
   expect(csp).toContain("script-src 'self' https://ops.pistacks.com");
   expect(csp).toContain("connect-src 'self' https://ops.pistacks.com");
+  expect(csp).toMatch(
+    /script-src [^;]*https:\/\/static\.cloudflareinsights\.com/,
+  );
+  expect(csp).toMatch(/connect-src [^;]*https:\/\/cloudflareinsights\.com/);
   expect(csp).not.toContain("unsafe-inline");
 });
 
@@ -449,4 +453,103 @@ it("rejects unsupported MCP protocol versions", async () => {
     { "MCP-Protocol-Version": "unsupported" },
   );
   expect(r.status).toBe(400);
+});
+
+it("offers a hero sample link and a runnable anonymous compile alongside client setup", async () => {
+  const html = await (await exports.default.fetch(origin + "/")).text();
+  const hero = html.split('<section class="hero">')[1].split("</section>")[0];
+  expect(hero).toContain('href="#workbench"');
+  expect(hero).toContain(
+    "100 free credits · No card · 0 credits on failed verification",
+  );
+  const setup = html.split('id="connect"')[1].split("</section>")[0];
+  for (const text of [
+    "Cursor",
+    ".cursor/mcp.json",
+    "Claude Desktop",
+    "Settings → Connectors → Add custom connector",
+    "OpenClaw",
+    "npx clawhub install nsangwan/clearsheet-mcp",
+  ])
+    expect(setup).toContain(text);
+  const snippets = Array.from(
+    setup.matchAll(/<pre>([^<]+)<\/pre>/g),
+    (m) => m[1],
+  );
+  expect(JSON.parse(snippets[1]).mcpServers.clearsheet.url).toBe(
+    "https://clearsheet.pistacks.com/mcp",
+  );
+  expect(snippets[2]).toBe("https://clearsheet.pistacks.com/mcp");
+  const [command, content, marker, data] = snippets[0].split(/\\\n\s*/);
+  expect(command.trim()).toBe(
+    "curl -sS -X POST https://clearsheet.pistacks.com/api/v1/compile",
+  );
+  expect(content.trim()).toBe("-H 'Content-Type: application/json'");
+  expect(marker.trim()).toBe("-H 'X-ClearSheet-Sample: 1'");
+  const body = data.match(/^-d '(.+)'$/)![1];
+  const spy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response());
+  const ctx = createExecutionContext();
+  const response = await worker.fetch(
+    new Request(origin + "/api/v1/compile", {
+      method: "POST",
+      body,
+      headers: {
+        "Content-Type": "application/json",
+        "X-ClearSheet-Sample": "1",
+        "x-ops-telemetry-test": "1",
+      },
+    }),
+    env,
+    ctx,
+  );
+  await waitOnExecutionContext(ctx);
+  expect(await response.json()).toMatchObject({
+    ok: true,
+    verification: { zeroErrorProof: true, formulaCount: 1 },
+  });
+  expect(
+    spy.mock.calls.map(([, init]) => JSON.parse(String(init?.body)).stage),
+  ).toEqual(["sample_run"]);
+});
+
+it("counts only proven workbook successes across REST and MCP", async () => {
+  const spy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response());
+  const headers = { "x-ops-telemetry-test": "1", "X-PiStack-Internal": "1" };
+  const book = { sheets: [{ name: "Custom", rows: [[7, "=A1*2"]] }] };
+  await request("/api/v1/compile", sample, undefined, {
+    ...headers,
+    "X-ClearSheet-Sample": "1",
+  });
+  await request(
+    "/api/v1/chart",
+    { type: "bar", labels: ["A"], series: [{ name: "Units", values: [99] }] },
+    undefined,
+    headers,
+  );
+  await request("/api/v1/compile", book, undefined, headers);
+  await request(
+    "/mcp",
+    {
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+      params: { name: "compile_verified_xlsx", arguments: book },
+    },
+    undefined,
+    headers,
+  );
+  expect(
+    spy.mock.calls.map(([, init]) => {
+      expect(new Headers(init?.headers).get("X-PiStack-Internal")).toBe("1");
+      return JSON.parse(String(init?.body)).stage;
+    }),
+  ).toEqual([
+    "sample_run",
+    "real_run",
+    "real_run",
+    "own_data_success",
+    "mcp_call",
+    "real_run",
+    "own_data_success",
+  ]);
 });

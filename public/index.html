@@ -34,6 +34,12 @@
             Turn JSON into Excel files, SVG charts and printable reports. Check
             every formula before you spend a credit.
           </p>
+          <div class="try">
+            <a class="primary" href="#workbench">Try the sample ↓</a>
+            <strong>
+              100 free credits · No card · 0 credits on failed verification
+            </strong>
+          </div>
         </div>
         <svg class="art" aria-hidden="true" viewBox="0 0 350 208" fill="none">
           <defs>
@@ -161,23 +167,132 @@
         </div>
       </section>
       <section class="lower" id="connect">
-        <h2>Connect an agent</h2>
+        <h2>Connect an agent or API</h2>
         <div>
-          <p>Use Streamable HTTP with your MCP client.</p>
-          <pre id="snippet">
-{"mcpServers":{"clearsheet":{"url":"https://clearsheet.pistacks.com/mcp"}}}</pre>
-          <button id="copy">Copy config</button>
-          <p>
-            Install the skill from
-            <a href="https://clawhub.ai/nsangwan/skills/clearsheet-mcp"
-              >ClawHub ↗</a
+          <div role="tablist" aria-label="Setup instructions">
+            <button
+              role="tab"
+              id="rest-tab"
+              aria-selected="true"
+              aria-controls="rest"
             >
-          </p>
-          <pre>npx clawhub install nsangwan/clearsheet-mcp</pre>
+              REST API (curl)
+            </button>
+            <button
+              role="tab"
+              id="cursor-tab"
+              aria-selected="false"
+              aria-controls="cursor"
+              tabindex="-1"
+            >
+              Cursor
+            </button>
+            <button
+              role="tab"
+              id="claude-tab"
+              aria-selected="false"
+              aria-controls="claude"
+              tabindex="-1"
+            >
+              Claude Desktop
+            </button>
+            <button
+              role="tab"
+              id="openclaw-tab"
+              aria-selected="false"
+              aria-controls="openclaw"
+              tabindex="-1"
+            >
+              OpenClaw
+            </button>
+          </div>
+          <div
+            role="tabpanel"
+            id="rest"
+            aria-labelledby="rest-tab"
+            tabindex="0"
+          >
+            <p>
+              Run this in a terminal. A successful compile costs 1 credit and
+              returns a base64 Excel file with C1 calculated as 30.
+            </p>
+            <pre>
+curl -sS -X POST https://clearsheet.pistacks.com/api/v1/compile \
+  -H 'Content-Type: application/json' \
+  -H 'X-ClearSheet-Sample: 1' \
+  -d '{"sheets":[{"name":"Sales","rows":[[10,20,"=SUM(A1:B1)"]]}]}'</pre>
+            <button data-copy>Copy curl</button>
+            <p>
+              Remove the sample header for your own data. Use
+              <code>/api/v1/verify</code> to check formulas for free.
+            </p>
+          </div>
+          <div
+            role="tabpanel"
+            id="cursor"
+            aria-labelledby="cursor-tab"
+            tabindex="0"
+            hidden
+          >
+            <p>
+              Merge this into <code>.cursor/mcp.json</code> in your project.
+              Enable ClearSheet in Cursor and ask the agent to verify a
+              workbook.
+            </p>
+            <pre>
+{
+  "mcpServers": {
+    "clearsheet": {
+      "url": "https://clearsheet.pistacks.com/mcp"
+    }
+  }
+}</pre>
+            <button data-copy>Copy Cursor config</button>
+          </div>
+          <div
+            role="tabpanel"
+            id="claude"
+            aria-labelledby="claude-tab"
+            tabindex="0"
+            hidden
+          >
+            <ol>
+              <li>Open Settings → Connectors → Add custom connector.</li>
+              <li>Name it ClearSheet, paste the URL below and click Add.</li>
+              <li>
+                Enable ClearSheet in the chat and ask Claude to verify a
+                workbook.
+              </li>
+            </ol>
+            <pre>https://clearsheet.pistacks.com/mcp</pre>
+            <button data-copy>Copy MCP URL</button>
+            <p>
+              For a local stdio-only setup, use an MCP bridge such as
+              <code>mcp-remote</code> with this URL.
+            </p>
+          </div>
+          <div
+            role="tabpanel"
+            id="openclaw"
+            aria-labelledby="openclaw-tab"
+            tabindex="0"
+            hidden
+          >
+            <p>
+              Install the
+              <a href="https://clawhub.ai/nsangwan/skills/clearsheet-mcp"
+                >ClearSheet skill from ClawHub ↗</a
+              >
+              in your OpenClaw workspace.
+            </p>
+            <pre>npx clawhub install nsangwan/clearsheet-mcp</pre>
+            <button data-copy>Copy install command</button>
+          </div>
           <p>
-            For REST, POST the spec to <code>/api/v1/verify</code> or
-            <code>/api/v1/compile</code>. Send your private workspace key as a
-            Bearer token to share this balance with your agent.
+            Without a key, credits are shared by IP address. To use this
+            browser’s balance, set
+            <code>Authorization: Bearer &lt;workspace key&gt;</code> in your
+            client’s request headers. Keep the key out of version control.
           </p>
           <button id="key">Copy workspace key</button>
           <button id="switch">Switch workspace</button>

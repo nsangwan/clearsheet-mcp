@@ -30,7 +30,10 @@ async function openApp(
   const $ = (selector) => (nodes[selector] ??= element());
   vi.stubGlobal("document", {
     querySelector: $,
-    querySelectorAll: () => ["#sample", "#spec", "#verify"].map($),
+    querySelectorAll: (selector) =>
+      selector.startsWith("#workbench")
+        ? ["#sample", "#spec", "#verify"].map($)
+        : [],
     createElement: element,
   });
   vi.stubGlobal("localStorage", { getItem() {}, setItem() {} });
@@ -132,3 +135,15 @@ it.each([true, false])(
     expect($("#spec").value).toBe("{}");
   },
 );
+
+it("flags the preloaded workbook through formatting but not after editing", async () => {
+  const { $, request } = await openApp(() => Response.json(sample));
+  $("#format").onclick();
+  await $("#compile").onclick();
+  expect(request.mock.calls[0][0].headers["X-ClearSheet-Sample"]).toBe("1");
+  $("#spec").value = $("#spec").value.replace("42000", "45000");
+  await $("#compile").onclick();
+  expect(request.mock.calls[1][0].headers).not.toHaveProperty(
+    "X-ClearSheet-Sample",
+  );
+});

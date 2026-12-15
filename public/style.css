@@ -123,6 +123,34 @@ p {
   margin: 0;
   font-size: 18px;
 }
+.try,
+[role="tablist"] {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.try {
+  margin-top: 20px;
+  gap: 12px 18px;
+  font-size: 14px;
+  line-height: 1.5;
+}
+[role="tab"][aria-selected="true"] {
+  background: var(--gold);
+  border-color: #e9c200;
+}
+[role="tabpanel"] {
+  padding: 20px 0 4px;
+  line-height: 1.55;
+}
+[role="tabpanel"] ol {
+  margin: 0;
+  padding-left: 20px;
+}
+[role="tabpanel"] a {
+  text-decoration: underline;
+}
 h2 {
   font-size: 26px;
   letter-spacing: -0.9px;
@@ -132,6 +160,7 @@ h2 {
   margin-bottom: 16px;
 }
 button,
+:where(.try) a,
 .download,
 input {
   font-family: inherit;

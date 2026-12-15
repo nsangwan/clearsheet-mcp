@@ -54,7 +54,7 @@ export default {
           const res = new Response(page.body, page);
           res.headers.set(
             "Content-Security-Policy",
-            "default-src 'self'; script-src 'self' https://ops.pistacks.com; connect-src 'self' https://ops.pistacks.com; img-src 'self' blob:; object-src 'none'; frame-ancestors 'none'; base-uri 'none'",
+            "default-src 'self'; script-src 'self' https://ops.pistacks.com https://static.cloudflareinsights.com; connect-src 'self' https://ops.pistacks.com https://cloudflareinsights.com; img-src 'self' blob:; object-src 'none'; frame-ancestors 'none'; base-uri 'none'",
           );
           return res;
         }
@@ -174,9 +174,15 @@ export default {
           return { ok: true, creditsRemaining: await balance() };
         const sample = request.headers.get("X-ClearSheet-Sample") === "1";
         event(sample ? "sample_run" : "real_run");
-        const success = () => {
-          if (!sample) event("own_data_success");
-        };
+        const result = await execute(action, input);
+        if (!sample && result.ok && result.verification?.zeroErrorProof)
+          event("own_data_success");
+        return result;
+      }
+      async function execute(
+        action: Exclude<Action, "balance">,
+        input: unknown,
+      ) {
         if (action === "chart") {
           const { chart, sheets, asOf, assertions } = chartInput.parse(input);
           check(sheets || !assertions, "Assertions require worksheets");
@@ -190,7 +196,6 @@ export default {
               creditsCharged: 0,
             };
           const svg = render(chart, book);
-          success();
           return {
             ok: true,
             svg,
@@ -203,7 +208,6 @@ export default {
           { verification } = book;
         const ok = verification.zeroErrorProof;
         if (action === "verify" || !ok) {
-          if (ok) success();
           return {
             ok,
             verification,
@@ -229,7 +233,6 @@ export default {
             creditsCharged: 0,
             creditsRemaining: 0,
           };
-        success();
         return {
           ok: true,
           verification,

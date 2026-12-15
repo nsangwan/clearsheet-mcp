@@ -5,6 +5,8 @@ const $ = (s) => document.querySelector(s),
   statusBar = $("#status");
 let key = localStorage.getItem("workspace") || crypto.randomUUID(),
   sample = "{}",
+  normalizedSample,
+  loadingSample = false,
   urls = [];
 localStorage.setItem("workspace", key);
 async function api(path, data, example = false) {
@@ -17,10 +19,19 @@ async function api(path, data, example = false) {
     },
     body: JSON.stringify(data),
   });
-  const result = await r.json();
-  if (result.creditsRemaining != null)
+  const raw = await r.text();
+  let result = {};
+  try {
+    result = raw ? JSON.parse(raw) : {};
+  } catch {
+    if (r.ok) throw new Error("Invalid JSON response from server.");
+  }
+  if (result?.creditsRemaining != null)
     $("#balance").textContent = result.creditsRemaining;
-  if (!r.ok) throw Error(result.error);
+  if (!r.ok)
+    throw new Error(result?.error || "Request failed (HTTP " + r.status + ")");
+  if (!raw || !result || typeof result !== "object" || Array.isArray(result))
+    throw new Error("Invalid JSON response from server.");
   return result;
 }
 function lines() {
@@ -62,11 +73,8 @@ async function run(action) {
   try {
     const data = JSON.parse(editor.value);
     state.textContent = "Checking…";
-    const r = await api(
-      action,
-      data,
-      JSON.stringify(data) === JSON.stringify(JSON.parse(sample)),
-    );
+    const isSample = JSON.stringify(data) === normalizedSample;
+    const r = await api(action, data, isSample);
     const v = r.verification;
     state.textContent = r.ok ? "✓ Verified" : "Check failed";
     state.className = r.ok ? "good" : "bad";
@@ -119,6 +127,7 @@ async function run(action) {
     statusBar.textContent = "Review the request before retrying.";
   } finally {
     controls.forEach((c) => (c.disabled = false));
+    $("#sample").disabled = loadingSample;
   }
 }
 editor.oninput = () => {
@@ -134,11 +143,35 @@ $("#format").onclick = () => {
     statusBar.textContent = e.message;
   }
 };
-$("#sample").onclick = () => {
+async function loadSample() {
+  loadingSample = true;
+  $("#sample").disabled = true;
+  try {
+    const r = await fetch("/sample.json");
+    if (!r.ok) throw new Error("Sample request failed (HTTP " + r.status + ")");
+    const text = await r.text();
+    const spec = JSON.parse(text);
+    if (!Array.isArray(spec?.sheets) || !spec.sheets.length)
+      throw new Error("Invalid sample spec.");
+    normalizedSample = JSON.stringify(spec);
+    sample = text;
+    if (!editor.value) editor.value = text;
+    lines();
+  } catch {
+    statusBar.textContent =
+      "Sample unavailable offline — paste your JSON spec or click Sample to retry.";
+  } finally {
+    loadingSample = false;
+    $("#sample").disabled = editor.disabled;
+  }
+}
+$("#sample").onclick = async () => {
+  if (sample === "{}") await loadSample();
+  if (sample === "{}") return;
   editor.value = sample;
   editor.scrollLeft = editor.scrollTop = 0;
   lines();
-  run("verify");
+  await run("verify");
 };
 $("#verify").onclick = () => run("verify");
 $("#compile").onclick = () => run("compile");
@@ -176,12 +209,4 @@ $("form").onsubmit = async (e) => {
   }
 };
 api("credits/balance").catch(() => ($("#balance").textContent = "—"));
-$("#sample").disabled = true;
-fetch("/sample.json")
-  .then((r) => r.text())
-  .then((text) => {
-    sample = text;
-    if (!editor.value) editor.value = text;
-    lines();
-    $("#sample").disabled = false;
-  });
+loadSample();

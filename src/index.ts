@@ -74,6 +74,8 @@ const worker = {
             "/app.js",
             "/import.js",
             "/sample.json",
+            "/month-end.json",
+            "/broken-formula.json",
           ].includes(path)
         )
           return env.ASSETS.fetch(request);

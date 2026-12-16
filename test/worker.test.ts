@@ -223,6 +223,9 @@ it("links each credit pack to its tracking context and lists agent integrations"
   const response = await exports.default.fetch(origin + "/");
   const skill = "https://clawhub.ai/nsangwan/skills/clearsheet-mcp";
   const selectors = [
+    "#workbench button#sample",
+    "#workbench button#month-end",
+    "#workbench button#broken-formula",
     'head script[defer][src="https://ops.pistacks.com/beacon.js"][data-app="clearsheet-mcp"]',
     `#connect a[href="${skill}"]`,
     `footer a[href="${skill}"]`,
@@ -251,6 +254,65 @@ it("links each credit pack to its tracking context and lists agent integrations"
     "npx clawhub install nsangwan/clearsheet-mcp",
   );
   expect([...missing]).toEqual([]);
+});
+
+it("reconciles the close and compiles a chart without counting real activity", async () => {
+  const close = await (
+    await exports.default.fetch(origin + "/month-end.json")
+  ).json();
+  const spy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response());
+  const key = crypto.randomUUID();
+  const run = (action: string) =>
+    request("/api/v1/" + action, close, key, {
+      "X-ClearSheet-Sample": "1",
+      "x-ops-telemetry-test": "1",
+      "X-PiStack-Internal": "1",
+    });
+  expect(await run("verify")).toMatchObject({
+    ok: true,
+    creditsCharged: 0,
+    creditsRemaining: 100,
+    verification: { formulaCount: 23, zeroErrorProof: true },
+    values: { "Summary!C5": 112500, "Summary!D6": 7220, "Summary!E2": 0.05 },
+  });
+  const compiled = await run("compile");
+  expect(compiled).toMatchObject({
+    ok: true,
+    creditsCharged: 1,
+    creditsRemaining: 99,
+  });
+  expect(atob(compiled.xlsxBase64).startsWith("PK")).toBe(true);
+  expect(compiled.chartsSvg[0]).toContain("November close");
+  expect(
+    spy.mock.calls.map(([, init]) => JSON.parse(String(init?.body)).stage),
+  ).toEqual(["sample_run", "sample_run"]);
+});
+
+it("rejects the zero budget on verify and compile without a ledger debit", async () => {
+  const broken = await (
+    await exports.default.fetch(origin + "/broken-formula.json")
+  ).json();
+  const key = crypto.randomUUID();
+  const balance = async () =>
+    (await post("credits/balance", undefined, key)).creditsRemaining;
+  const before = await balance();
+  for (const action of ["verify", "compile"]) {
+    const result = await request("/api/v1/" + action, broken, key, {
+      "X-ClearSheet-Sample": "1",
+    });
+    expect(result).toMatchObject({
+      status: 200,
+      ok: false,
+      creditsCharged: 0,
+      creditsRemaining: before,
+      verification: {
+        zeroErrorProof: false,
+        errors: [{ cell: "Departments!D2", code: "#DIV/0!" }],
+      },
+    });
+    expect(result.xlsxBase64).toBeUndefined();
+    expect(await balance()).toBe(before);
+  }
 });
 
 it("separates sample, failed real and successful real events and forwards internal header", async () => {

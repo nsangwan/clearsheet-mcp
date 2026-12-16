@@ -1,0 +1,38 @@
+{
+  "sheets": [
+    {
+      "name": "Summary",
+      "header": true,
+      "columnWidths": [24, 16, 16, 16, 16],
+      "rows": [
+        ["Nov 2026 · USD", "Budget", "Actual", "Variance", "Variance %"],
+        ["Revenue", 240000, 252000, "=C2-B2", {"formula": "=(C2-B2)/B2", "format": "percent"}],
+        ["Cost of sales", 96000, 98280, "=C3-B3", {"formula": "=(C3-B3)/B3", "format": "percent"}],
+        ["Gross profit", "=B2-B3", "=C2-C3", "=C4-B4", {"formula": "=(C4-B4)/B4", "format": "percent"}],
+        ["Operating costs", "=Departments!B6", "=Departments!C6", "=C5-B5", {"formula": "=(C5-B5)/B5", "format": "percent"}],
+        ["Operating profit", "=B4-B5", "=C4-C5", "=C6-B6", {"formula": "=(C6-B6)/B6", "format": "percent"}]
+      ]
+    },
+    {
+      "name": "Departments",
+      "header": true,
+      "columnWidths": [24, 16, 16, 16],
+      "rows": [
+        ["Department", "Budget", "Actual", "Variance"],
+        ["Engineering", 48000, 49200, "=C2-B2"],
+        ["Sales", 28000, 27300, "=C3-B3"],
+        ["Marketing", 18000, 20400, "=C4-B4"],
+        ["Operations", 16000, 15600, "=C5-B5"],
+        ["Total", "=SUM(B2:B5)", "=SUM(C2:C5)", "=SUM(D2:D5)"]
+      ]
+    }
+  ],
+  "assertions": [
+    {"label": "Operating costs match the ledger", "formula": "Summary!C5=112500"},
+    {"label": "Profit variance reconciles", "formula": "Summary!D6=Summary!D2-Summary!D3-Departments!D6"}
+  ],
+  "charts": [
+    {"type": "bar", "title": "November close", "subtitle": "Budget vs actual · USD", "range": "Summary!A1:C6"}
+  ],
+  "report": true
+}

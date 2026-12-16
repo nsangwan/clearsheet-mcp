@@ -6,9 +6,8 @@ const $ = (s) => document.querySelector(s),
   state = $("#state"),
   statusBar = $("#status");
 let key = localStorage.getItem("workspace") || crypto.randomUUID(),
-  sample = "{}",
   normalizedSample,
-  loadingSample = false,
+  preloading = true,
   remaining,
   running = false,
   urls = [];
@@ -38,6 +37,7 @@ async function api(path, data, example = false) {
     $("#balance").textContent = remaining;
     updateCompileLabel();
   }
+  if (r.status === 402 && result?.verification) return result;
   if (!r.ok)
     throw new Error(result?.error || "Request failed (HTTP " + r.status + ")");
   if (!raw || !result || typeof result !== "object" || Array.isArray(result))
@@ -84,12 +84,52 @@ function updateCompileLabel() {
     "Compile & download .xlsx · 1 credit" +
     (remaining == null ? "" : " (" + remaining + " remaining)");
 }
+function runSummary(result) {
+  const { formulaCount, errors } = result.verification;
+  const banner = show("div", "");
+  banner.className = "run-summary";
+  const heading = document.createElement("h3");
+  heading.textContent =
+    formulaCount +
+    (formulaCount === 1 ? " formula" : " formulas") +
+    " · " +
+    errors.length +
+    (errors.length === 1 ? " error" : " errors");
+  banner.append(heading);
+  const cost = document.createElement("div");
+  cost.textContent =
+    (result.creditsCharged === 1 ? "1 credit used" : "0 credits charged") +
+    " · " +
+    result.creditsRemaining +
+    " remaining";
+  banner.append(cost);
+  const links = document.createElement("div");
+  links.className = "run-links";
+  for (const pack of document.querySelectorAll("#credits .packs a")) {
+    const link = pack.cloneNode(true);
+    link.dataset.opsContext = pack.dataset.opsContext.replace(
+      "credits:",
+      "post_run:",
+    );
+    links.append(link);
+  }
+  const connect = document.createElement("a");
+  connect.href = "#connect";
+  connect.textContent = "MCP setup ↓";
+  links.append(connect);
+  banner.append(links);
+}
+function disableWorkbench(disabled) {
+  document
+    .querySelectorAll("#workbench button,#spec,#switch")
+    .forEach((control) => (control.disabled = disabled));
+  $("#sample").disabled = disabled || preloading;
+}
 async function run(action, autoDownload = false) {
   if (running) return;
   running = true;
   let charged = false;
-  const controls = document.querySelectorAll("#workbench button,#spec,#switch");
-  controls.forEach((c) => (c.disabled = true));
+  disableWorkbench(true);
   clear();
   statusBar.textContent = action === "verify" ? "Verifying…" : "Compiling…";
   try {
@@ -102,16 +142,12 @@ async function run(action, autoDownload = false) {
     const verified = r.ok && v.errors.length === 0;
     state.textContent = verified ? "✓ Verified" : "Check failed";
     state.className = verified ? "good" : "bad";
-    show(
-      "h3",
-      v.formulaCount +
-        " formula" +
-        (v.formulaCount === 1 ? "" : "s") +
-        " · " +
-        v.errors.length +
-        " error" +
-        (v.errors.length === 1 ? "" : "s"),
-    );
+    runSummary(r);
+    if (r.error === "OUT_OF_CREDITS") {
+      state.textContent = "Out of credits";
+      statusBar.textContent = "Top up to compile this verified workbook.";
+      return;
+    }
     for (const err of v.errors)
       show(
         "p",
@@ -169,9 +205,8 @@ async function run(action, autoDownload = false) {
     if (autoDownload) statusBar.append(compileDownload);
   } finally {
     running = false;
-    controls.forEach((c) => (c.disabled = false));
+    disableWorkbench(false);
     statusBar.scrollIntoView({ block: "nearest" });
-    $("#sample").disabled = loadingSample;
   }
 }
 editor.oninput = () => {
@@ -187,40 +222,36 @@ $("#format").onclick = () => {
     statusBar.textContent = e.message;
   }
 };
-async function loadSample() {
-  loadingSample = true;
-  $("#sample").disabled = true;
+async function loadSample(name, initial = false) {
+  if (initial) $("#sample").disabled = true;
+  else disableWorkbench(true);
   try {
-    const r = await fetch("/sample.json");
-    if (!r.ok) throw new Error("Sample request failed (HTTP " + r.status + ")");
+    const r = await fetch("/" + name + ".json");
+    if (!r.ok) throw new Error("Sample request failed");
     const text = await r.text();
     const spec = JSON.parse(text);
     if (!Array.isArray(spec?.sheets) || !spec.sheets.length)
       throw new Error("Invalid sample spec.");
-    sample = text;
-    if (!editor.value) {
-      normalizedSample = JSON.stringify(spec);
-      editor.value = text;
-    }
+    if (initial && editor.value) return;
+    normalizedSample = JSON.stringify(spec);
+    editor.value = text;
+    editor.scrollLeft = editor.scrollTop = 0;
     lines();
   } catch {
-    if (editor.value) return;
-    statusBar.textContent =
-      "Sample unavailable offline — paste your JSON spec or click Sample to retry.";
+    if (!initial || !editor.value)
+      statusBar.textContent =
+        "Sample unavailable offline — paste your JSON spec or click Sample to retry.";
+    return;
   } finally {
-    loadingSample = false;
-    $("#sample").disabled = editor.disabled;
+    if (initial) {
+      preloading = false;
+      $("#sample").disabled = editor.disabled;
+    } else disableWorkbench(false);
   }
+  if (!initial) await run("verify");
 }
-$("#sample").onclick = async () => {
-  if (sample === "{}") await loadSample();
-  if (sample === "{}") return;
-  normalizedSample = JSON.stringify(JSON.parse(sample));
-  editor.value = sample;
-  editor.scrollLeft = editor.scrollTop = 0;
-  lines();
-  await run("verify");
-};
+for (const name of ["sample", "month-end", "broken-formula"])
+  $("#" + name).onclick = () => loadSample(name);
 const dialog = $("#import-dialog"),
   paste = $("#paste"),
   file = $("#file"),
@@ -355,4 +386,4 @@ $("#credits form").onsubmit = async (e) => {
 api("credits/balance").catch(() => {
   if (remaining == null) $("#balance").textContent = "—";
 });
-loadSample();
+loadSample("sample", true);

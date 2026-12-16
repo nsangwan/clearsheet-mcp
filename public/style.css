@@ -540,3 +540,32 @@ form input {
     flex: 1;
   }
 }
+.run-summary {
+  border-left: 4px solid var(--gold);
+  padding-left: 12px;
+  margin-bottom: 16px;
+  font-size: 14px;
+}
+.run-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  margin-top: 8px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.run-links a[data-ops-upgrade] {
+  background: var(--gold);
+  border: 1px solid var(--ink);
+  border-radius: 5px;
+  padding: 5px 8px;
+}
+.run-links a:hover {
+  text-decoration: underline;
+}
+@media (max-width: 600px) {
+  .heading .sources button {
+    flex: 1 0 auto;
+  }
+}

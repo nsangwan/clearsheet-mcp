@@ -5,6 +5,8 @@ import {
   waitOnExecutionContext,
 } from "cloudflare:test";
 import worker from "../src/index";
+import closeSpec from "../public/month-end.json";
+import broken from "../public/broken-formula.json";
 import sample from "../public/sample.json";
 
 afterEach(() => {
@@ -42,22 +44,32 @@ async function openApp(
       this.children = [];
     },
   });
+  const packs = ["cs5h", "cs2k"].map((pack) => ({
+    dataset: { opsContext: "credits:" + pack, opsStage: "upgrade_click" },
+    cloneNode() {
+      return { dataset: { ...this.dataset } };
+    },
+  }));
   const nodes = {};
   const $ = (selector) => (nodes[selector] ??= element());
   vi.stubGlobal("document", {
     querySelector: $,
     querySelectorAll: (selector) =>
-      selector.startsWith("#workbench")
-        ? ["#sample", "#spec", "#verify", "#compile"]
-            .map($)
-            .concat($("#status").children)
-        : [],
+      selector === "#credits .packs a"
+        ? packs
+        : selector.startsWith("#workbench")
+          ? ["#sample", "#spec", "#verify", "#compile"]
+              .map($)
+              .concat($("#status").children)
+          : [],
     createElement: element,
   });
   vi.stubGlobal("localStorage", { getItem() {}, setItem() {} });
   const request = vi.fn(verify);
   vi.stubGlobal("fetch", async (url, options) => {
     if (url === "/sample.json") return load();
+    if (url === "/month-end.json") return Response.json(closeSpec);
+    if (url === "/broken-formula.json") return Response.json(broken);
     if (url === "/api/v1/credits/balance") return Response.json({});
     return request(options, url);
   });
@@ -129,6 +141,7 @@ it.each([true, false])(
       () => verify.promise,
     );
     $("#spec").value = "{}";
+    $("#spec").oninput();
     const running = $("#verify").onclick();
     expect(
       request.mock.calls[0][0].headers["X-ClearSheet-Sample"],
@@ -236,6 +249,58 @@ it("restores the action after a compile request fails", async () => {
   expect($("#output").children[0].textContent).toBe("offline");
 });
 
+it.each(["month-end", "broken-formula"])(
+  "marks %s through verification and compile until edited",
+  async (name) => {
+    const { $, request } = await openApp(() => Response.json(sample));
+    await $("#" + name).onclick();
+    $("#format").onclick();
+    await $("#compile").onclick();
+    expect(request.mock.calls.map(([, url]) => url)).toEqual([
+      "/api/v1/verify",
+      "/api/v1/compile",
+    ]);
+    for (const [options] of request.mock.calls)
+      expect(options.headers["X-ClearSheet-Sample"]).toBe("1");
+    $("#spec").value = $("#spec").value.replace("Departments", "Team");
+    await $("#verify").onclick();
+    expect(request.mock.calls[2][0].headers).not.toHaveProperty(
+      "X-ClearSheet-Sample",
+    );
+  },
+);
+
+it("offers both tracked packs when a verified workbook has no credits left", async () => {
+  const { $ } = await openApp(
+    () => Response.json(sample),
+    () =>
+      Response.json(
+        {
+          ok: false,
+          error: "OUT_OF_CREDITS",
+          verification: { formulaCount: 7, errors: [], assertions: [] },
+          creditsCharged: 0,
+          creditsRemaining: 0,
+        },
+        { status: 402 },
+      ),
+  );
+  await $("#compile").onclick();
+  const [heading, cost, links] = $("#output").children[0].children;
+  expect(heading.textContent).toBe("7 formulas · 0 errors");
+  expect(cost.textContent).toBe("0 credits charged · 0 remaining");
+  const [small, large, connect] = links.children;
+  expect(small.dataset).toMatchObject({
+    opsStage: "upgrade_click",
+    opsContext: "post_run:cs5h",
+  });
+  expect(large.dataset).toMatchObject({
+    opsStage: "upgrade_click",
+    opsContext: "post_run:cs2k",
+  });
+  expect(connect.href).toBe("#connect");
+});
+
 it("imports, verifies for free and downloads one charged workbook with own-data telemetry", async () => {
   const createURL = vi
     .spyOn(URL, "createObjectURL")
@@ -291,6 +356,9 @@ it("imports, verifies for free and downloads one charged workbook with own-data 
     "own_data_compile_success",
   ]);
   expect($("#balance").textContent).toBe(99);
+  expect($("#output").children[0].children[1].textContent).toBe(
+    "1 credit used · 99 remaining",
+  );
   expect(
     $("#state").textContent,
     $("#output").children.at(-1).textContent,

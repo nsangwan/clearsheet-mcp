@@ -24,6 +24,12 @@ const definitions = [
     workbook,
   ],
   [
+    "verify_workbook_spec",
+    "verify",
+    "Verify a workbook for free. Alias of verify_spreadsheet_formulas.",
+    workbook,
+  ],
+  [
     "render_verified_svg_chart",
     "chart",
     "Render an SVG from explicit data or a verified workbook range for free.",

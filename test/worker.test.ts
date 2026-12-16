@@ -281,7 +281,15 @@ it("supports MCP initialization, tool discovery and all calls over HTTP", async 
       .protocolVersion,
   ).toBe("2025-06-18");
   const list = (await rpc("tools/list")).result.tools;
-  expect(list).toHaveLength(4);
+  expect(list.map((tool: { name: string }) => tool.name)).toEqual(
+    expect.arrayContaining([
+      "compile_verified_xlsx",
+      "verify_spreadsheet_formulas",
+      "verify_workbook_spec",
+      "render_verified_svg_chart",
+      "check_credit_balance",
+    ]),
+  );
   for (const t of list) {
     expect(t.annotations.readOnlyHint).toBe(!t.name.startsWith("compile"));
     const args = t.name.startsWith("check")
@@ -296,6 +304,38 @@ it("supports MCP initialization, tool discovery and all calls over HTTP", async 
     -32602,
   );
 });
+it("verifies the Cline installation example for free", async () => {
+  const { result } = await request(
+    "/mcp",
+    toolCall("verify_workbook_spec", {
+      sheets: [{ name: "Sample", rows: [[2], ["=A1*3"]] }],
+    }),
+  );
+  expect(result.isError).toBe(false);
+  expect(JSON.parse(result.content[0].text)).toMatchObject({
+    ok: true,
+    verification: { zeroErrorProof: true, formulaCount: 1 },
+    values: { "Sample!A2": 6 },
+    creditsCharged: 0,
+  });
+});
+
+it("serves a 400×400 PNG for the Cline marketplace", async () => {
+  const response = await exports.default.fetch(origin + "/icon-400.png");
+  expect(response.status).toBe(200);
+  expect(response.headers.get("content-type")).toBe("image/png");
+  const bytes = await response.arrayBuffer();
+  expect(bytes.byteLength).toBeLessThan(50_000);
+  expect([...new Uint8Array(bytes, 0, 8)]).toEqual([
+    137, 80, 78, 71, 13, 10, 26, 10,
+  ]);
+  const view = new DataView(bytes);
+  expect(view.getUint32(8)).toBe(13);
+  expect(new TextDecoder().decode(bytes.slice(12, 16))).toBe("IHDR");
+  expect(view.getUint32(16)).toBe(400);
+  expect(view.getUint32(20)).toBe(400);
+});
+
 it("serves discovery routes and accepts notifications without response bodies", async () => {
   for (const path of [
     "/",
@@ -652,6 +692,7 @@ it.each([
   "/robots.txt",
   "/sitemap.xml",
   "/icon.svg",
+  "/icon-400.png",
   "/style.css",
   "/app.js",
   "/import.js",

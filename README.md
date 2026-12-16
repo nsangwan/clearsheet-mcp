@@ -2,6 +2,10 @@
 
 ClearSheet checks JSON spreadsheets and produces Excel workbooks with cached formula values, standalone SVG charts and a printable HTML report. The target origin is `https://clearsheet.pistacks.com`.
 
+## Cline
+
+Follow the [Cline installation guide](llms-install.md) to connect over Streamable HTTP and verify a two-row workbook for free. No local build or npm install is required. [Marketplace icon (400×400 PNG)](https://clearsheet.pistacks.com/icon-400.png)
+
 ## Local development
 
 Use Node 22 with `PATH="/usr/local/bin:$PATH"` on the PiStack Mac.
@@ -75,7 +79,7 @@ POST JSON with Content-Type application/json. Successful responses include `ok: 
 | POST /mcp | Stateless Streamable HTTP with JSON responses. Notifications receive 202. GET returns 405. |
 | GET /.well-known/mcp.json | Remote details, tool metadata and input schemas. The registry record is available at /server.json. |
 
-Connect the client to `https://clearsheet.pistacks.com/mcp`. The four tools are documented in [the ClawHub skill](clawhub/SKILL.md). Tool results are serialized JSON in the first text content item. Use a client able to handle the base64 output size.
+Connect the client to `https://clearsheet.pistacks.com/mcp`. See [the ClawHub skill](clawhub/SKILL.md) for the four operations. Cline can also call `verify_workbook_spec` as an alias for `verify_spreadsheet_formulas`. Tool results are serialized JSON in the first text content item. Use a client able to handle the base64 output size.
 
 ## Credits and operations
 

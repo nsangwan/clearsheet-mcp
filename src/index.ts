@@ -69,6 +69,7 @@ const worker = {
         if (
           [
             "/icon.svg",
+            "/icon-400.png",
             "/style.css",
             "/app.js",
             "/import.js",

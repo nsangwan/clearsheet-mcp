@@ -76,20 +76,12 @@ a:hover {
   width: 31%;
   margin-right: 2%;
 }
-.eyebrow,
 small {
   font:
     600 12px ui-monospace,
     monospace;
   letter-spacing: 1.35px;
   text-transform: uppercase;
-}
-.eyebrow i {
-  display: inline-block;
-  width: 10px;
-  height: 10px;
-  background: var(--gold);
-  margin-right: 6px;
 }
 h1 {
   font:
@@ -656,4 +648,27 @@ form input {
   #csv-panel {
     padding: 14px;
   }
+}
+
+body,
+button {
+  font-variant-numeric: tabular-nums;
+}
+#workspace-form[hidden] {
+  display: none;
+}
+#workspace-form {
+  margin-top: 12px;
+  flex-wrap: wrap;
+}
+#workspace-form label {
+  width: 100%;
+}
+.run-summary[role="alert"] {
+  background: #fff6df;
+  border-color: #ac2916;
+  padding: 12px;
+}
+#status a[href="#credits"] {
+  text-decoration: underline;
 }

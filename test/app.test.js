@@ -26,6 +26,7 @@ async function openApp(
 ) {
   const element = () => ({
     value: "",
+    hidden: false,
     disabled: false,
     children: [],
     click: vi.fn(),
@@ -291,6 +292,8 @@ it("offers both tracked packs when a verified workbook has no credits left", asy
       ),
   );
   await $("#compile").onclick();
+  expect($("#output").children[0].role).toBe("alert");
+  expect($("#output").children[0].textContent).toContain("Out of credits");
   const [heading, cost, links] = $("#output").children[0].children;
   expect(heading.textContent).toBe("7 formulas · 0 errors");
   expect(cost.textContent).toBe("0 credits charged · 0 remaining");
@@ -338,6 +341,7 @@ it("imports, verifies for free and downloads one charged workbook with own-data 
   $("#totals").checked = true;
   $("#paste").value = "Invoice ID,Amount\n0012,3";
   await $("#import-form").onsubmit({ preventDefault() {} });
+  expect($("#csv-panel").hidden).toBe(false);
   const status = $("#status");
   expect(status.scrollIntoView).toHaveBeenCalled();
   expect(stages).toEqual(["real_run", "own_data_success"]);
@@ -423,4 +427,47 @@ it("keeps the sample preview and reports a free download", async () => {
     "Sample compile · 0 credits charged (100 remaining)",
   );
   expect($("#balance").textContent).toBe(100);
+});
+
+it("invalidates the verified download when pasted data changes", async () => {
+  const { $ } = await openApp(() => Response.json(sample));
+  $("#paste").value = "Item,Qty\nTea,1";
+  await $("#import-form").onsubmit({ preventDefault() {} });
+  expect($("#status").children[0].textContent).toContain("Compile & download");
+  $("#paste").value += "\nCoffee,2";
+  $("#paste").oninput();
+  expect($("#status").children).toHaveLength(0);
+});
+
+it("recovers from a CSV compile 402 without retrying a paid action after redemption", async () => {
+  const { $, request } = await openApp(() => Response.json(sample));
+  $("#paste").value = "Item,Amount\nTea,2";
+  await $("#import-form").onsubmit({ preventDefault() {} });
+  request.mockResolvedValueOnce(
+    Response.json(
+      { ok: false, error: "OUT_OF_CREDITS", creditsRemaining: 0 },
+      { status: 402 },
+    ),
+  );
+  await $("#status").children[0].onclick();
+  const alert = $("#output").children[0];
+  expect(alert.role).toBe("alert");
+  expect(
+    alert.children
+      .at(-1)
+      .children.slice(0, 2)
+      .map((link) => link.dataset.opsContext),
+  ).toEqual(["post_run:cs5h", "post_run:cs2k"]);
+  expect($("#status").children[0].href).toBe("#credits");
+  request.mockResolvedValueOnce(
+    Response.json({ creditsAdded: 500, creditsRemaining: 500 }),
+  );
+  await $("#credits form").onsubmit({ preventDefault() {} });
+  expect(request.mock.calls.map(([, url]) => url)).toEqual([
+    "/api/v1/verify",
+    "/api/v1/compile",
+    "/api/v1/credits/redeem",
+    "/api/v1/verify",
+  ]);
+  expect($("#status").children[0].textContent).toContain("500 remaining");
 });

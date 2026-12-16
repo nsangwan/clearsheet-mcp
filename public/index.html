@@ -28,14 +28,13 @@
     <main>
       <section class="hero">
         <div>
-          <div class="eyebrow"><i></i> Spreadsheet compiler</div>
           <h1>Excel you can <em>verify.</em></h1>
           <p>
-            Turn JSON into Excel files, SVG charts and printable reports. Check
-            every formula before you spend a credit.
+            Paste rows or upload a CSV or TSV file. Verify formulas for free,
+            then download your Excel workbook.
           </p>
           <div class="try">
-            <a class="primary" href="#workbench">Try the sample ↓</a>
+            <a class="primary" href="#workbench">Import data ↓</a>
             <strong>
               100 free credits · No card · 0 credits on failed verification
             </strong>
@@ -147,13 +146,15 @@
                   <input id="sheet-name" value="Data" maxlength="31"
                 /></label>
                 <label class="totals"
-                  ><input id="totals" type="checkbox" checked /> Add =SUM()
-                  totals row for eligible numeric columns</label
+                  ><input id="totals" type="checkbox" checked /> Add a totals
+                  row for numeric columns</label
                 >
                 <div id="import-preview" role="status"></div>
                 <div id="import-error" role="alert"></div>
                 <div class="sources">
-                  <button id="convert">Import &amp; verify free</button>
+                  <button id="convert" class="primary">
+                    Import &amp; verify free
+                  </button>
                 </div>
               </form>
             </div>
@@ -391,7 +392,26 @@ curl -fsS https://clearsheet.pistacks.com/sample.json | curl -sS -X POST https:/
             client’s request headers. Keep the key out of version control.
           </p>
           <button id="key">Copy workspace key</button>
-          <button id="switch">Switch workspace</button>
+          <button
+            id="switch"
+            aria-expanded="false"
+            aria-controls="workspace-form"
+          >
+            Switch workspace
+          </button>
+          <form id="workspace-form" hidden>
+            <label for="workspace-key"
+              >Save your current key first. Paste the new workspace key
+              below.</label
+            >
+            <input
+              type="password"
+              id="workspace-key"
+              autocomplete="off"
+              aria-describedby="feedback"
+            />
+            <button>Use this workspace</button>
+          </form>
           <p id="feedback" role="status"></p>
         </div>
       </section>

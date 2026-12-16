@@ -30,7 +30,7 @@ export type OpsEventPayload =
       app: string;
       kind: "friction";
       route: string;
-      category: "verifier_fail" | "user_report" | "client_friction";
+      category: "verifier_fail" | "user_report" | "client_friction" | "billing";
       rule: string;
       message: string;
       context?: string;

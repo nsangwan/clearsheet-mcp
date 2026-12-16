@@ -76,6 +76,44 @@ export function badInput(e: unknown) {
   if (e instanceof SyntaxError) return "Invalid JSON";
   throw e;
 }
+function plain(value: unknown): value is Record<string, unknown> {
+  if (!value || typeof value !== "object") return false;
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
+export function normalizeWorkbookInput(
+  input: unknown,
+  action: Action = "verify",
+) {
+  if (action === "balance" || !plain(input)) return input;
+  let book = input;
+  if (action !== "chart" && !Object.hasOwn(book, "sheets")) {
+    const keys = Object.keys(book);
+    if (keys.length === 1 && (keys[0] === "spec" || keys[0] === "workbook")) {
+      const nested = book[keys[0]];
+      if (plain(nested) && Object.hasOwn(nested, "sheets")) book = nested;
+    }
+  }
+  if (!Array.isArray(book.sheets)) return book;
+  const sheets = book.sheets.map((sheet) => {
+    if (!plain(sheet) || sheet.rows !== undefined || !Array.isArray(sheet.data))
+      return sheet;
+    const { data, ...rest } = sheet;
+    return { ...rest, rows: data };
+  });
+  return { ...book, sheets };
+}
+
+export function inputRule(e: unknown) {
+  if (!(e instanceof z.ZodError)) return "input_error";
+  const issue = e.issues[0];
+  // Sparse cell keys are caller-controlled, even when they fail validation.
+  const cells = issue.path.indexOf("cells");
+  const path = cells < 0 ? issue.path : issue.path.slice(0, cells + 1);
+  return path.join(".") || issue.code;
+}
+
 export const supported = [
   "2025-11-25",
   "2025-06-18",
@@ -85,6 +123,7 @@ export const supported = [
 export async function rpc(
   body: unknown,
   run: (action: Action, input: unknown) => Promise<{ ok: boolean }>,
+  onFriction?: (rule: string, detail: string) => void,
 ) {
   const r = z
     .object({
@@ -119,15 +158,23 @@ export async function rpc(
   const tool = definitions.find((t) => t[0] === params.name);
   if (!tool) return error(-32602, "Unknown tool");
   try {
-    const input = params.arguments ?? {};
-    if (!tool[3].safeParse(input).success)
-      return error(-32602, "Invalid tool arguments");
+    const input = normalizeWorkbookInput(params.arguments ?? {}, tool[1]);
+    const parsed = tool[3].safeParse(input);
+    if (!parsed.success) {
+      onFriction?.(
+        "/mcp::arg:" + inputRule(parsed.error),
+        parsed.error.issues[0].code,
+      );
+      return error(-32602, "Invalid tool arguments: " + badInput(parsed.error));
+    }
     const result = await run(tool[1], input);
     return send({
       content: [{ type: "text", text: JSON.stringify(result) }],
       isError: !result.ok,
     });
   } catch (e) {
-    return error(-32602, badInput(e));
+    const message = badInput(e);
+    onFriction?.("/mcp::input_error", inputRule(e));
+    return error(-32602, message);
   }
 }

@@ -6,6 +6,7 @@ import {
 } from "cloudflare:test";
 import worker from "../src/index";
 import { organization_id, packs } from "../src/billing/polar";
+import broken from "../public/broken-formula.json";
 import sample from "../public/sample.json";
 afterEach(() => vi.restoreAllMocks());
 const origin = "https://clearsheet.example";
@@ -379,9 +380,16 @@ it("separates sample, failed real and successful real events and forwards intern
     spy.mock.calls.map(([url, init]) => {
       expect(url).toBe("https://ops.pistacks.com/v1/ingest");
       expect(new Headers(init?.headers).get("X-PiStack-Internal")).toBe("1");
-      return JSON.parse(String(init?.body)).stage;
+      const event = JSON.parse(String(init?.body));
+      return event.stage ?? event.rule;
     }),
-  ).toEqual(["sample_run", "real_run", "real_run", "own_data_success"]);
+  ).toEqual([
+    "sample_run",
+    "real_run",
+    "/api/v1/verify::#DIV/0!",
+    "real_run",
+    "own_data_success",
+  ]);
 });
 it("supports MCP initialization, tool discovery and all calls over HTTP", async () => {
   const key = crypto.randomUUID();
@@ -560,8 +568,17 @@ it("returns 402 without artifacts at exhaustion and allows free verification", a
     creditsCharged: 0,
   });
   expect(
-    spy.mock.calls.map(([, init]) => JSON.parse(String(init?.body)).stage),
-  ).toEqual(["real_run", "mcp_call", "real_run"]);
+    spy.mock.calls.map(([, init]) => {
+      const event = JSON.parse(String(init?.body));
+      return event.stage ?? [event.kind, event.category, event.rule];
+    }),
+  ).toEqual([
+    "real_run",
+    ["friction", "billing", "/api/v1/compile::OUT_OF_CREDITS"],
+    "mcp_call",
+    "real_run",
+    ["friction", "billing", "/mcp::OUT_OF_CREDITS"],
+  ]);
   expect(r).toMatchObject({
     status: 402,
     creditsCharged: 0,
@@ -711,6 +728,7 @@ it.each(["REST", "MCP"])(
       input: unknown,
       stages: string[],
       headers: Record<string, string> = {},
+      friction?: [rule: string, message: string],
     ) {
       spy.mockClear();
       const route = mcp ? "/mcp" : "/api/v1/" + action;
@@ -737,14 +755,26 @@ it.each(["REST", "MCP"])(
           expect(sent.has("Authorization")).toBe(false);
           return JSON.parse(String(init?.body));
         }),
-      ).toEqual(
-        expected.map((stage) => ({
+      ).toEqual([
+        ...expected.map((stage) => ({
           app: "clearsheet-mcp",
           kind: "funnel",
           route,
           stage,
         })),
-      );
+        ...(friction
+          ? [
+              {
+                app: "clearsheet-mcp",
+                kind: "friction",
+                route,
+                category: "verifier_fail",
+                rule: route + "::" + friction[0],
+                message: friction[1],
+              },
+            ]
+          : []),
+      ]);
       return mcp && response.result
         ? JSON.parse(response.result.content[0].text)
         : response;
@@ -786,12 +816,19 @@ it.each(["REST", "MCP"])(
       "compile",
       { sheets: [] },
       mcp ? [] : ["real_run"],
+      {},
+      mcp ? ["arg:sheets", "too_small"] : ["input_error", "sheets"],
     );
     expect(mcp ? invalid.error.code : invalid.status).toBe(mcp ? -32602 : 400);
     const failed = {
       sheets: [{ name: "PrivateSheet", cells: { A1: "=1/0" } }],
     };
-    expect(await checkEvents("compile", failed, ["real_run"])).toMatchObject({
+    expect(
+      await checkEvents("compile", failed, ["real_run"], {}, [
+        "#DIV/0!",
+        "#DIV/0!",
+      ]),
+    ).toMatchObject({
       ok: false,
       verification: { zeroErrorProof: false },
       creditsCharged: 0,
@@ -837,4 +874,98 @@ it("keeps HEAD /mcp POST-only", async () => {
   expect(head.status).toBe(405);
   expect(head.headers.get("allow")).toBe("POST");
   expect(await head.text()).toBe("");
+});
+
+it("returns actionable MCP errors and keeps private fields out of friction", async () => {
+  const spy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response());
+  const call = (args: unknown) =>
+    request("/mcp", toolCall("verify_workbook_spec", args), undefined, {
+      "x-ops-telemetry-test": "1",
+    });
+  expect((await call({ sheets: [{ rows: [[1]] }] })).error).toMatchObject({
+    code: -32602,
+    message: expect.stringMatching(
+      /Invalid tool arguments: sheets\.0\.name .+/,
+    ),
+  });
+  await call({
+    sheets: [{ name: "Private", cells: { PrivateAddress: "PrivateValue" } }],
+  });
+  const sheet = { name: "Private", rows: [[1]] };
+  expect((await call({ sheets: [sheet, sheet] })).error.code).toBe(-32602);
+  const events = spy.mock.calls
+    .map(([, init]) => JSON.parse(String(init?.body)))
+    .filter((e) => e.kind === "friction");
+  expect(events.map((e) => e.rule)).toEqual([
+    "/mcp::arg:sheets.0.name",
+    "/mcp::arg:sheets.0.cells",
+    "/mcp::input_error",
+  ]);
+  for (const e of events)
+    expect(e).toMatchObject({ route: "/mcp", category: "verifier_fail" });
+  expect(JSON.stringify(events)).not.toContain("Private");
+});
+
+it.each(["spec", "workbook"])(
+  "normalizes only unambiguous %s wrappers and data rows",
+  async (wrapper) => {
+    const sheet = { name: "Data", data: [[2, "=A1*2"]] };
+    const input = { [wrapper]: { sheets: [sheet] } };
+    const r = await request("/mcp", toolCall("verify_workbook_spec", input));
+    expect(JSON.parse(r.result.content[0].text).values["Data!B1"]).toBe(4);
+    expect(await post("compile", input)).toMatchObject({
+      isSample: false,
+      creditsCharged: 1,
+    });
+    expect(await post("compile", { [wrapper]: sample })).toMatchObject({
+      isSample: true,
+      creditsCharged: 0,
+    });
+    for (const invalid of [
+      { ...input, extra: true },
+      { sheets: [{ ...sheet, rows: [] }] },
+      { sheets: [{ ...sheet, extra: true }] },
+      { sheets: [{ ...sheet, data: "bad" }] },
+    ])
+      expect(await post("verify", invalid)).toMatchObject({ status: 400 });
+    for (const name of ["check_credit_balance", "render_verified_svg_chart"])
+      expect((await request("/mcp", toolCall(name, input))).error.code).toBe(
+        -32602,
+      );
+  },
+);
+
+it("excludes broken samples and logs only real formula and assertion codes", async () => {
+  const spy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response());
+  const headers = { "x-ops-telemetry-test": "1", "X-ClearSheet-Sample": "1" };
+  await request("/api/v1/verify", broken, undefined, headers);
+  await request(
+    "/mcp",
+    toolCall("compile_verified_xlsx", { spec: broken }),
+    undefined,
+    headers,
+  );
+  const sheets = [{ name: "Private", rows: [["=1/0"]] }];
+  await request(
+    "/api/v1/chart",
+    { chart: { type: "bar" }, sheets },
+    undefined,
+    headers,
+  );
+  await request(
+    "/mcp",
+    toolCall("verify_workbook_spec", {
+      ...sample,
+      assertions: [{ label: "Private", formula: "1=2" }],
+    }),
+    undefined,
+    headers,
+  );
+  const events = spy.mock.calls.map(([, init]) =>
+    JSON.parse(String(init?.body)),
+  );
+  expect(
+    events.filter((e) => e.kind === "friction").map((e) => e.rule),
+  ).toEqual(["/api/v1/chart::#DIV/0!", "/mcp::assertion"]);
+  expect(JSON.stringify(events)).not.toContain("Private");
 });

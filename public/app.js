@@ -10,6 +10,7 @@ let key = localStorage.getItem("workspace") || crypto.randomUUID(),
   verifiedSample = false,
   preloading = true,
   remaining,
+  awaitingCredits = false,
   running = false,
   urls = [];
 localStorage.setItem("workspace", key);
@@ -38,7 +39,7 @@ async function api(path, data, example = false) {
     $("#balance").textContent = remaining;
     updateCompileLabel(verifiedSample);
   }
-  if (r.status === 402 && result?.verification) return result;
+  if (r.status === 402 && result?.error === "OUT_OF_CREDITS") return result;
   if (!r.ok)
     throw new Error(result?.error || "Request failed (HTTP " + r.status + ")");
   if (!raw || !result || typeof result !== "object" || Array.isArray(result))
@@ -61,6 +62,8 @@ function clear() {
   $("#preview-tab").onclick();
   $("#json-panel").textContent = "Verify a workbook to see its values.";
   $("#compile").hidden = false;
+  $("#convert").className = "primary";
+  awaitingCredits = false;
   state.className = "";
   state.textContent = "Ready";
   statusBar.textContent =
@@ -94,17 +97,24 @@ function updateCompileLabel(sample = false) {
     (remaining == null ? "" : " (" + remaining + " remaining)");
 }
 function runSummary(result) {
-  const { formulaCount, errors } = result.verification;
   const banner = show("div", "");
   banner.className = "run-summary";
-  const heading = document.createElement("h3");
-  heading.textContent =
-    formulaCount +
-    (formulaCount === 1 ? " formula" : " formulas") +
-    " · " +
-    errors.length +
-    (errors.length === 1 ? " error" : " errors");
-  banner.append(heading);
+  if (result.error === "OUT_OF_CREDITS") {
+    banner.setAttribute("role", "alert");
+    banner.textContent =
+      "Out of credits. Choose a Polar pack, then redeem your license to download this workbook.";
+  }
+  if (result.verification) {
+    const { formulaCount, errors } = result.verification;
+    const heading = document.createElement("h3");
+    heading.textContent =
+      formulaCount +
+      (formulaCount === 1 ? " formula" : " formulas") +
+      " · " +
+      errors.length +
+      (errors.length === 1 ? " error" : " errors");
+    banner.append(heading);
+  }
   const cost = document.createElement("div");
   cost.textContent =
     result.isSample && result.xlsxBase64
@@ -115,9 +125,10 @@ function runSummary(result) {
         " · " +
         result.creditsRemaining +
         " remaining";
-  banner.append(cost);
+  if (result.creditsRemaining != null) banner.append(cost);
   const links = document.createElement("div");
   links.className = "run-links";
+  if (result.xlsxBase64) links.textContent = "Add credits with Polar";
   for (const pack of document.querySelectorAll("#credits .packs a")) {
     const link = pack.cloneNode(true);
     link.dataset.opsContext = pack.dataset.opsContext.replace(
@@ -133,7 +144,8 @@ function runSummary(result) {
   banner.append(links);
 }
 function previewTable(sheet, values) {
-  if (!sheet.rows?.length) return;
+  const rows = sheet.rows ?? sheet.data;
+  if (!rows?.length) return;
   const frame = show("div", "");
   frame.className = "table-frame";
   const table = document.createElement("table");
@@ -141,8 +153,8 @@ function previewTable(sheet, values) {
   const caption = document.createElement("caption");
   caption.textContent =
     sheet.name +
-    (sheet.rows.length > 8 ? " · first 8 rows" : "") +
-    (sheet.rows.some((row) => row.length > 8) ? " · first 8 columns" : "");
+    (rows.length > 8 ? " · first 8 rows" : "") +
+    (rows.some((row) => row.length > 8) ? " · first 8 columns" : "");
   table.append(caption);
   const number = new Intl.NumberFormat("en-US", { maximumFractionDigits: 6 });
   const percent = new Intl.NumberFormat("en-US", {
@@ -150,7 +162,7 @@ function previewTable(sheet, values) {
     maximumFractionDigits: 2,
   });
   const body = document.createElement("tbody");
-  sheet.rows.slice(0, 8).forEach((row, i) => {
+  rows.slice(0, 8).forEach((row, i) => {
     const header = sheet.header && i === 0;
     const tr = document.createElement("tr");
     row.slice(0, 8).forEach((cell, j) => {
@@ -174,7 +186,9 @@ function previewTable(sheet, values) {
 }
 function disableWorkbench(disabled) {
   document
-    .querySelectorAll("#workbench button,#spec,#switch")
+    .querySelectorAll(
+      "#workbench button,#workbench input,#paste,#spec,#switch,#workspace-form button",
+    )
     .forEach((control) => (control.disabled = disabled));
   $("#sample").disabled = disabled || preloading;
 }
@@ -199,7 +213,13 @@ async function run(action, autoDownload = false) {
     runSummary(r);
     if (r.error === "OUT_OF_CREDITS") {
       state.textContent = "Out of credits";
-      statusBar.textContent = "Top up to compile this verified workbook.";
+      const redeem = document.createElement("a");
+      redeem.href = "#credits";
+      redeem.textContent = "Redeem a Polar license ↓";
+      statusBar.textContent = "";
+      statusBar.append(redeem);
+      $("#compile").hidden = true;
+      awaitingCredits = true;
       return;
     }
     for (const err of v.errors)
@@ -224,6 +244,7 @@ async function run(action, autoDownload = false) {
       ? ""
       : "Fix the issues above and verify again. 0 credits charged.";
     if (verified && action === "verify") {
+      $("#convert").className = "";
       verifiedSample = r.isSample ?? isSample;
       updateCompileLabel(verifiedSample);
       $("#compile").hidden = true;
@@ -240,7 +261,12 @@ async function run(action, autoDownload = false) {
     }
     if (r.values) {
       $("#json-panel").textContent = JSON.stringify(r.values, null, 2);
-      if (verified) previewTable(data.sheets[0], r.values);
+      if (verified) {
+        const sheet = (data.sheets ??
+          data.spec?.sheets ??
+          data.workbook?.sheets)[0];
+        previewTable(sheet, r.values);
+      }
     }
     r.chartsSvg?.forEach((svg, i) => {
       const img = show("img", "");
@@ -343,6 +369,8 @@ function readImport() {
   );
 }
 function previewImport() {
+  clear();
+  statusBar.textContent = "Import rows to preview your workbook for free.";
   const preview = $("#import-preview");
   importError.textContent = "";
   preview.textContent = "";
@@ -368,7 +396,8 @@ paste.ondrop = (event) => {
   readFile(event.dataTransfer.files[0]);
 };
 async function readFile(selected) {
-  if (!selected) return;
+  if (!selected || running) return;
+  clear();
   importError.textContent = "";
   file.disabled = paste.disabled = $("#convert").disabled = true;
   try {
@@ -393,7 +422,6 @@ $("#import-form").onsubmit = async (event) => {
     normalizedSample = undefined;
     editor.scrollLeft = editor.scrollTop = 0;
     lines();
-    $("#spec-tab").onclick();
     await run("verify");
   } catch (error) {
     importError.textContent = error.message;
@@ -448,15 +476,26 @@ document.querySelectorAll("[data-copy]").forEach((button) => {
 });
 $("#key").onclick = () => copy(key);
 $("#switch").onclick = () => {
-  const value = prompt(
-    "Save your current key first. Enter a private workspace key to switch.",
-  );
+  const form = $("#workspace-form");
+  form.hidden = !form.hidden;
+  $("#switch").setAttribute("aria-expanded", String(!form.hidden));
+  $("#switch").textContent = form.hidden ? "Switch workspace" : "Cancel switch";
+  $("#feedback").textContent = "";
+  $("#workspace-key").value = "";
+  $("#workspace-key").setAttribute("aria-invalid", "false");
+  if (!form.hidden) $("#workspace-key").focus();
+};
+$("#workspace-form").onsubmit = (event) => {
+  event.preventDefault();
+  const value = $("#workspace-key").value;
   if (value && /^[a-zA-Z0-9_.-]{16,256}$/.test(value)) {
     localStorage.setItem("workspace", value);
     location.reload();
-  } else if (value)
+  } else {
+    $("#workspace-key").setAttribute("aria-invalid", "true");
     $("#feedback").textContent =
       "Use 16–256 letters, digits, dots, underscores or hyphens.";
+  }
 };
 $("#credits form").onsubmit = async (e) => {
   e.preventDefault();
@@ -468,6 +507,9 @@ $("#credits form").onsubmit = async (e) => {
       ? "Added " + r.creditsAdded + " credits."
       : "Already redeemed.";
     $("#credits input").value = "";
+    if (remaining > 0 && awaitingCredits) {
+      await run("verify");
+    }
   } catch (e) {
     $("#message").textContent = e.message;
   }

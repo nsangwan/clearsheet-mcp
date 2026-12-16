@@ -11,6 +11,8 @@ import {
   supported,
   manifest,
   badInput,
+  inputRule,
+  normalizeWorkbookInput,
   chartInput,
   type Action,
 } from "./mcp";
@@ -21,6 +23,15 @@ import revenue from "../public/sample.json";
 import close from "../public/month-end.json";
 import broken from "../public/broken-formula.json";
 
+const formulaCodes = new Set([
+  "#DIV/0!",
+  "#N/A",
+  "#NAME?",
+  "#NUM!",
+  "#REF!",
+  "#VALUE!",
+  "CS_CIRCULAR_REF",
+]);
 const samples = [revenue, close, broken];
 const root = server.websiteUrl;
 const json = (data: unknown, status = 200) =>
@@ -61,6 +72,34 @@ const worker = {
         stage,
         route: path,
       });
+    const friction = (
+      rule: string,
+      message: string,
+      category: "billing" | "verifier_fail" = "verifier_fail",
+    ) =>
+      emitOps(ctx, request, {
+        app: OPS_APP,
+        kind: "friction",
+        route: path,
+        category,
+        rule,
+        message,
+      });
+    const inputFailure = (e: unknown) => {
+      const message = badInput(e);
+      if (
+        [
+          "/mcp",
+          "/api/v1/verify",
+          "/api/v1/compile",
+          "/api/v1/chart",
+          "/api/v1/credits/redeem",
+          "/api/v1/credits/balance",
+        ].includes(path)
+      )
+        friction(path + "::input_error", inputRule(e));
+      return failure(message);
+    };
     try {
       if (method === "GET") {
         if (path === "/") {
@@ -171,7 +210,7 @@ const worker = {
       let body;
       try {
         body = JSON.parse(raw);
-      } catch {
+      } catch (e) {
         if (path === "/mcp")
           return json(
             {
@@ -181,7 +220,7 @@ const worker = {
             },
             400,
           );
-        return failure("Invalid JSON");
+        return inputFailure(e);
       }
       if (path === "/api/v1/credits/redeem") {
         if (!token)
@@ -208,6 +247,17 @@ const worker = {
         const sample = samples.some((spec) => isDeepStrictEqual(input, spec));
         event(sample ? "sample_run" : "real_run");
         const result = await execute(action, input, sample);
+        if (!sample && result.verification?.zeroErrorProof === false) {
+          const code = result.verification.errors[0]?.code;
+          const rule = !code
+            ? "assertion"
+            : formulaCodes.has(code)
+              ? code
+              : "formula_error";
+          friction(path + "::" + rule, rule);
+        }
+        if ("error" in result && result.error === "OUT_OF_CREDITS")
+          friction(path + "::OUT_OF_CREDITS", result.error, "billing");
         if (
           !sample &&
           result.ok === true &&
@@ -299,21 +349,27 @@ const worker = {
         };
       }
       if (path === "/mcp")
-        return await rpc(body, (action, input) => {
-          event("mcp_call");
-          return run(action, input);
-        });
+        return await rpc(
+          body,
+          (action, input) => {
+            event("mcp_call");
+            return run(action, input);
+          },
+          friction,
+        );
       const action = path.replace(/^\/api\/v1\//, "");
       if (action !== "compile" && action !== "verify" && action !== "chart")
         return failure("Not found", 404);
       const result = await run(
         action,
-        action === "chart" && !body?.chart ? { chart: body } : body,
+        action === "chart" && !body?.chart
+          ? { chart: body }
+          : normalizeWorkbookInput(body, action),
       );
       return json(result, "error" in result ? 402 : 200);
     } catch (e) {
       try {
-        return failure(badInput(e));
+        return inputFailure(e);
       } catch {
         emitOps(ctx, request, {
           app: OPS_APP,

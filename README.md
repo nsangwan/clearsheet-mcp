@@ -6,6 +6,22 @@ ClearSheet checks JSON spreadsheets and produces Excel workbooks with cached for
 
 Follow the [Cline installation guide](llms-install.md) to connect over Streamable HTTP and verify a two-row workbook for free. No local build or npm install is required. [Marketplace icon (400×400 PNG)](https://clearsheet.pistacks.com/icon-400.png)
 
+## Claude Code, Codex, and Cursor plugins
+
+Install ClearSheet directly from this repository as a native plugin:
+
+```sh
+# Claude Code
+claude plugin marketplace add nsangwan/clearsheet-mcp
+claude plugin install clearsheet@clearsheet
+
+# Codex
+codex plugin marketplace add nsangwan/clearsheet-mcp
+codex plugin add clearsheet@clearsheet
+```
+
+Or connect any Streamable HTTP MCP client directly to `https://clearsheet.pistacks.com/mcp` (Cursor plugin manifests are included under `.cursor-plugin/` and `plugins/clearsheet/`).
+
 ## Local development
 
 Use Node 22 with `PATH="/usr/local/bin:$PATH"` on the PiStack Mac.

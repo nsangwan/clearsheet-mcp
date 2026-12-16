@@ -1,0 +1,16 @@
+{
+  "name": "clearsheet",
+  "owner": {
+    "name": "PiStack"
+  },
+  "metadata": {
+    "description": "ClearSheet for agents: verify spreadsheet formulas and reconciliation assertions, compile cached .xlsx workbooks, and render SVG charts."
+  },
+  "plugins": [
+    {
+      "name": "clearsheet",
+      "source": "./plugins/clearsheet",
+      "description": "Verify Excel formulas and reconciliation assertions for free, compile cached .xlsx workbooks with SHA-256 checksums, and render SVG charts and printable reports."
+    }
+  ]
+}

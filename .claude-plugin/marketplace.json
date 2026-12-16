@@ -1,0 +1,12 @@
+{
+  "name": "clearsheet",
+  "owner": {
+    "name": "PiStack"
+  },
+  "plugins": [
+    {
+      "name": "clearsheet",
+      "source": "./plugins/clearsheet"
+    }
+  ]
+}

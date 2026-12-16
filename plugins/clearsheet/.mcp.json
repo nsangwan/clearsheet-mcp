@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "clearsheet": {
+      "type": "http",
+      "url": "https://clearsheet.pistacks.com/mcp"
+    }
+  }
+}

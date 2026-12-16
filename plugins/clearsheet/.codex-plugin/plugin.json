@@ -1,0 +1,48 @@
+{
+  "name": "clearsheet",
+  "version": "1.0.0",
+  "description": "Verify Excel formulas and reconciliation assertions for free, compile cached .xlsx workbooks with SHA-256 checksums, and render SVG charts and printable reports.",
+  "author": {
+    "name": "PiStack",
+    "url": "https://pistacks.com"
+  },
+  "homepage": "https://clearsheet.pistacks.com",
+  "repository": "https://github.com/nsangwan/clearsheet-mcp",
+  "keywords": [
+    "excel",
+    "xlsx",
+    "spreadsheet",
+    "formulas",
+    "reconciliation",
+    "finance",
+    "charts",
+    "svg",
+    "mcp"
+  ],
+  "mcpServers": "./.mcp.json",
+  "interface": {
+    "displayName": "ClearSheet",
+    "shortDescription": "Verify formulas and compile cached Excel workbooks",
+    "longDescription": "Verify spreadsheet formulas and reconciliation assertions for free before compiling cached .xlsx workbooks, standalone SVG charts, and printable HTML reports over Streamable HTTP.",
+    "developerName": "PiStack",
+    "category": "Productivity",
+    "capabilities": [
+      "Verify Excel formulas and catch #DIV/0!, #REF!, #VALUE!, and cycle errors for free",
+      "Assert numeric reconciliations and financial invariants before compiling",
+      "Compile .xlsx workbooks with cached formula results and SHA-256 checksums",
+      "Render standalone SVG charts and printable HTML executive reports"
+    ],
+    "websiteURL": "https://clearsheet.pistacks.com",
+    "supportURL": "https://github.com/nsangwan/clearsheet-mcp/issues",
+    "privacyPolicyURL": "https://pistacks.com/privacy",
+    "termsOfServiceURL": "https://pistacks.com/terms",
+    "defaultPrompt": [
+      "Verify the formulas in this quarterly revenue table and compile a cached .xlsx workbook",
+      "Check whether my P&L summary reconciles to net income and render a bar chart SVG",
+      "Audit these spreadsheet assertions for formula errors before exporting to Excel"
+    ],
+    "brandColor": "#0F766E",
+    "composerIcon": "./assets/logo.png",
+    "logo": "./assets/logo.png"
+  }
+}

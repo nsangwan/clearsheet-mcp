@@ -1,0 +1,32 @@
+{
+  "name": "clearsheet",
+  "displayName": "ClearSheet",
+  "version": "1.0.0",
+  "description": "Verify Excel formulas and reconciliation assertions for free, compile cached .xlsx workbooks with SHA-256 checksums, and render SVG charts and printable reports.",
+  "author": {
+    "name": "PiStack"
+  },
+  "homepage": "https://clearsheet.pistacks.com",
+  "repository": "https://github.com/nsangwan/clearsheet-mcp",
+  "logo": "assets/logo.svg",
+  "keywords": [
+    "excel",
+    "xlsx",
+    "spreadsheet",
+    "formulas",
+    "reconciliation",
+    "finance",
+    "charts",
+    "svg",
+    "mcp"
+  ],
+  "category": "productivity",
+  "tags": [
+    "excel",
+    "xlsx",
+    "spreadsheet",
+    "formulas",
+    "mcp"
+  ],
+  "skills": "./skills/"
+}

@@ -1,7 +1,14 @@
 import { afterEach, expect, it, vi } from "vitest";
+import { env } from "cloudflare:workers";
+import {
+  createExecutionContext,
+  waitOnExecutionContext,
+} from "cloudflare:test";
+import worker from "../src/index";
 import sample from "../public/sample.json";
 
 afterEach(() => {
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
   vi.resetModules();
 });
@@ -19,6 +26,15 @@ async function openApp(
     value: "",
     disabled: false,
     children: [],
+    click: vi.fn(),
+    scrollIntoView: vi.fn(),
+    set textContent(value) {
+      this.children = [];
+      this.text = value;
+    },
+    get textContent() {
+      return this.text;
+    },
     append(node) {
       this.children.push(node);
     },
@@ -32,7 +48,9 @@ async function openApp(
     querySelector: $,
     querySelectorAll: (selector) =>
       selector.startsWith("#workbench")
-        ? ["#sample", "#spec", "#verify"].map($)
+        ? ["#sample", "#spec", "#verify", "#compile"]
+            .map($)
+            .concat($("#status").children)
         : [],
     createElement: element,
   });
@@ -41,7 +59,7 @@ async function openApp(
   vi.stubGlobal("fetch", async (url, options) => {
     if (url === "/sample.json") return load();
     if (url === "/api/v1/credits/balance") return Response.json({});
-    return request(options);
+    return request(options, url);
   });
   await import("../public/app.js");
   await new Promise((resolve) => setTimeout(resolve, 0));
@@ -164,4 +182,142 @@ it("verifies and compiles imported data without the sample flag even for identic
     expect(options.headers).not.toHaveProperty("X-ClearSheet-Sample");
   await $("#sample").onclick();
   expect(request.mock.calls[2][0].headers["X-ClearSheet-Sample"]).toBe("1");
+});
+
+it("updates totals for pasted data, checkbox changes and uploaded files", async () => {
+  const { $ } = await openApp(() => Response.json(sample));
+  $("#totals").checked = true;
+  $("#paste").value = "ID,Qty,Amount\n1,2,3";
+  $("#paste").oninput();
+  expect($("#import-preview").textContent).toBe("Will sum Qty, Amount");
+  $("#totals").checked = false;
+  $("#totals").onchange();
+  expect($("#import-preview").textContent).toBe(
+    "No numeric columns will be summed",
+  );
+  $("#totals").checked = true;
+  $("#file").files = [new File(["ZIP\tRevenue\n07030\t8"], "sales.tsv")];
+  await $("#file").onchange();
+  expect($("#import-preview").textContent).toBe("Will sum Revenue");
+});
+
+it("removes the inline action on edits and failed verification", async () => {
+  const { $, request } = await openApp(() => Response.json(sample));
+  await $("#verify").onclick();
+  expect($("#status").children[0].textContent).toBe(
+    "Compile & download .xlsx · 1 credit",
+  );
+  $("#spec").oninput();
+  expect($("#status").children).toHaveLength(0);
+  request.mockResolvedValueOnce(
+    Response.json({
+      ok: false,
+      creditsCharged: 0,
+      verification: {
+        formulaCount: 1,
+        errors: [{ cell: "A1", code: "#REF!", formula: "=Missing!A1" }],
+        assertions: [],
+      },
+    }),
+  );
+  await $("#verify").onclick();
+  expect($("#status").children).toHaveLength(0);
+  expect($("#status").textContent).toContain("0 credits charged");
+  expect($("#output").children[1].textContent).toContain("#REF!");
+});
+
+it("restores the action after a compile request fails", async () => {
+  const { $, request } = await openApp(() => Response.json(sample));
+  await $("#verify").onclick();
+  request.mockRejectedValueOnce(new Error("offline"));
+  await $("#status").children[0].onclick();
+  expect($("#status").children[0].disabled).toBe(false);
+  expect($("#compile").disabled).toBe(false);
+  expect($("#output").children[0].textContent).toBe("offline");
+});
+
+it("imports, verifies for free and downloads one charged workbook with own-data telemetry", async () => {
+  const createURL = vi
+    .spyOn(URL, "createObjectURL")
+    .mockReturnValue("blob:workbook");
+  const stages = [];
+  const { $, request } = await openApp(
+    () => Response.json(sample),
+    async (options, url) => {
+      if (url === "https://ops.pistacks.com/v1/ingest") {
+        stages.push(JSON.parse(options.body).stage);
+        return new Response();
+      }
+      const ctx = createExecutionContext();
+      const response = await worker.fetch(
+        new Request("https://clearsheet.example" + url, {
+          ...options,
+          headers: {
+            ...options.headers,
+            "X-PiStack-Internal": "1",
+            "x-ops-telemetry-test": "1",
+          },
+        }),
+        env,
+        ctx,
+      );
+      await waitOnExecutionContext(ctx);
+      return response;
+    },
+  );
+  $("#import-dialog").close = vi.fn();
+  $("#totals").checked = true;
+  $("#paste").value = "Invoice ID,Amount\n0012,3";
+  await $("#import-form").onsubmit({ preventDefault() {} });
+  const status = $("#status");
+  expect(status.scrollIntoView).toHaveBeenCalled();
+  expect(stages).toEqual(["real_run", "own_data_success"]);
+  const button = status.children[0];
+  expect(button.textContent).toBe(
+    "Compile & download .xlsx · 1 credit (100 remaining)",
+  );
+  const running = button.onclick();
+  expect(button.disabled).toBe(true);
+  await button.onclick();
+  await running;
+  expect(
+    request.mock.calls.filter(([, url]) => url === "/api/v1/compile"),
+  ).toHaveLength(1);
+  expect(stages).toEqual([
+    "real_run",
+    "own_data_success",
+    "real_run",
+    "own_data_success",
+    "own_data_compile_success",
+  ]);
+  expect($("#balance").textContent).toBe(99);
+  expect(
+    $("#state").textContent,
+    $("#output").children.at(-1).textContent,
+  ).toBe("✓ Verified");
+  const blob = createURL.mock.calls[0][0];
+  expect(await blob.slice(0, 2).text()).toBe("PK");
+  expect(status.children[0].download).toBe("Workbook.xlsx");
+  expect(status.children[0].click).toHaveBeenCalledTimes(1);
+});
+
+it("warns about an already charged compile if the browser cannot create a download", async () => {
+  vi.spyOn(URL, "createObjectURL").mockImplementation(() => {
+    throw new Error("Download unavailable");
+  });
+  const { $, request } = await openApp(() => Response.json(sample));
+  await $("#verify").onclick();
+  request.mockResolvedValueOnce(
+    Response.json({
+      ok: true,
+      creditsCharged: 1,
+      creditsRemaining: 99,
+      xlsxBase64: "UEs=",
+      verification: { formulaCount: 0, errors: [], assertions: [] },
+    }),
+  );
+  await $("#status").children[0].onclick();
+  expect($("#status").textContent).toContain("1 credit charged");
+  expect($("#status").children).toHaveLength(0);
+  expect($("#compile").disabled).toBe(false);
 });

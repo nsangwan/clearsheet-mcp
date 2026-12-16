@@ -1,4 +1,4 @@
-import { toWorkbook } from "./import.js";
+import { summarizeImport } from "./import.js";
 
 const $ = (s) => document.querySelector(s),
   editor = $("#spec"),
@@ -9,6 +9,8 @@ let key = localStorage.getItem("workspace") || crypto.randomUUID(),
   sample = "{}",
   normalizedSample,
   loadingSample = false,
+  remaining,
+  running = false,
   urls = [];
 localStorage.setItem("workspace", key);
 async function api(path, data, example = false) {
@@ -28,8 +30,14 @@ async function api(path, data, example = false) {
   } catch {
     if (r.ok) throw new Error("Invalid JSON response from server.");
   }
-  if (result?.creditsRemaining != null)
-    $("#balance").textContent = result.creditsRemaining;
+  if (
+    result?.creditsRemaining != null &&
+    (path !== "credits/balance" || remaining == null)
+  ) {
+    remaining = result.creditsRemaining;
+    $("#balance").textContent = remaining;
+    updateCompileLabel();
+  }
   if (!r.ok)
     throw new Error(result?.error || "Request failed (HTTP " + r.status + ")");
   if (!raw || !result || typeof result !== "object" || Array.isArray(result))
@@ -66,20 +74,34 @@ function download(body, type, name) {
   a.className = "download";
   a.textContent = "↓ " + name;
   statusBar.append(a);
-  return url;
+  return a;
 }
-async function run(action) {
-  clear();
+const compileDownload = document.createElement("button");
+compileDownload.className = "primary";
+compileDownload.onclick = () => run("compile", true);
+function updateCompileLabel() {
+  compileDownload.textContent =
+    "Compile & download .xlsx · 1 credit" +
+    (remaining == null ? "" : " (" + remaining + " remaining)");
+}
+async function run(action, autoDownload = false) {
+  if (running) return;
+  running = true;
+  let charged = false;
   const controls = document.querySelectorAll("#workbench button,#spec,#switch");
   controls.forEach((c) => (c.disabled = true));
+  clear();
+  statusBar.textContent = action === "verify" ? "Verifying…" : "Compiling…";
   try {
     const data = JSON.parse(editor.value);
     state.textContent = "Checking…";
     const isSample = JSON.stringify(data) === normalizedSample;
     const r = await api(action, data, isSample);
+    charged = r.creditsCharged === 1;
     const v = r.verification;
-    state.textContent = r.ok ? "✓ Verified" : "Check failed";
-    state.className = r.ok ? "good" : "bad";
+    const verified = r.ok && v.errors.length === 0;
+    state.textContent = verified ? "✓ Verified" : "Check failed";
+    state.className = verified ? "good" : "bad";
     show(
       "h3",
       v.formulaCount +
@@ -106,16 +128,25 @@ async function run(action) {
         "div",
         (a.passed ? "✓ " : "✗ ") + a.label + " · " + (a.error ?? a.actual),
       );
-    statusBar.textContent = r.creditsCharged + " charged";
-    if (r.xlsxBase64)
-      download(
+    statusBar.textContent = verified
+      ? r.creditsCharged +
+        (r.creditsCharged === 1 ? " credit charged" : " credits charged")
+      : "Fix the issues above and verify again. 0 credits charged.";
+    if (verified && action === "verify") {
+      updateCompileLabel();
+      statusBar.append(compileDownload);
+    }
+    if (r.xlsxBase64) {
+      const link = download(
         Uint8Array.from(atob(r.xlsxBase64), (c) => c.charCodeAt(0)),
         "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         "Workbook.xlsx",
       );
+      if (autoDownload) link.click();
+    }
     r.chartsSvg?.forEach((svg, i) => {
       const img = show("img", "");
-      img.src = download(svg, "image/svg+xml", "Chart" + (i + 1) + ".svg");
+      img.src = download(svg, "image/svg+xml", "Chart" + (i + 1) + ".svg").href;
       img.alt = "Rendered chart " + (i + 1);
     });
     if (r.htmlReport) download(r.htmlReport, "text/html", "Report.html");
@@ -126,9 +157,20 @@ async function run(action) {
     state.textContent = "Error";
     state.className = "bad";
     show("p", e.message);
-    statusBar.textContent = "Review the request before retrying.";
+    if (charged) {
+      statusBar.textContent =
+        "1 credit charged. Download failed. Compiling again costs another credit.";
+      return;
+    }
+    statusBar.textContent =
+      action === "verify"
+        ? "Review the request and verify again. 0 credits charged."
+        : "Review the request before retrying.";
+    if (autoDownload) statusBar.append(compileDownload);
   } finally {
+    running = false;
     controls.forEach((c) => (c.disabled = false));
+    statusBar.scrollIntoView({ block: "nearest" });
     $("#sample").disabled = loadingSample;
   }
 }
@@ -162,6 +204,7 @@ async function loadSample() {
     }
     lines();
   } catch {
+    if (editor.value) return;
     statusBar.textContent =
       "Sample unavailable offline — paste your JSON spec or click Sample to retry.";
   } finally {
@@ -182,7 +225,35 @@ const dialog = $("#import-dialog"),
   paste = $("#paste"),
   file = $("#file"),
   importError = $("#import-error");
-$("#import").onclick = () => dialog.showModal();
+function readImport() {
+  return summarizeImport(
+    paste.value,
+    $("#sheet-name").value,
+    $("#totals").checked,
+  );
+}
+function previewImport() {
+  const preview = $("#import-preview");
+  importError.textContent = "";
+  preview.textContent = "";
+  if (!paste.value.trim()) return;
+  try {
+    const { summedColumns } = readImport();
+    preview.textContent = summedColumns.length
+      ? "Will sum " + summedColumns.join(", ")
+      : "No numeric columns will be summed";
+  } catch (error) {
+    importError.textContent = error.message;
+  }
+}
+paste.oninput =
+  $("#sheet-name").oninput =
+  $("#totals").onchange =
+    previewImport;
+$("#import").onclick = () => {
+  previewImport();
+  dialog.showModal();
+};
 $("#cancel-import").onclick = () => dialog.close();
 file.onchange = async () => {
   const selected = file.files[0];
@@ -192,8 +263,10 @@ file.onchange = async () => {
   try {
     if (selected.size > 512000) throw new Error("Choose a file under 512 KB.");
     paste.value = await selected.text();
+    previewImport();
   } catch (error) {
     paste.value = "";
+    previewImport();
     importError.textContent = error.message;
   } finally {
     file.value = "";
@@ -204,11 +277,7 @@ $("#import-form").onsubmit = async (event) => {
   event.preventDefault();
   importError.textContent = "";
   try {
-    const spec = toWorkbook(
-      paste.value,
-      $("#sheet-name").value,
-      $("#totals").checked,
-    );
+    const { spec } = readImport();
     editor.value = JSON.stringify(spec, null, 2);
     normalizedSample = undefined;
     editor.scrollLeft = editor.scrollTop = 0;
@@ -283,5 +352,7 @@ $("#credits form").onsubmit = async (e) => {
     $("#message").textContent = e.message;
   }
 };
-api("credits/balance").catch(() => ($("#balance").textContent = "—"));
+api("credits/balance").catch(() => {
+  if (remaining == null) $("#balance").textContent = "—";
+});
 loadSample();

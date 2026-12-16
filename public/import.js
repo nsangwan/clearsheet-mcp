@@ -19,6 +19,8 @@ function literal(text) {
       "A cell contains invalid characters or exceeds 32,767 characters.",
     );
   const trimmed = text.trim();
+  // Keep padding and digits that Excel or Number could silently discard.
+  if (/^[+-]?(?:0\d+|\d{16,})$/.test(trimmed)) return text;
   if (
     /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(trimmed) &&
     Number.isFinite(Number(trimmed))
@@ -35,7 +37,36 @@ function column(index) {
   return name;
 }
 
-export function toWorkbook(text, name = "Data", totals = true) {
+function summable(header) {
+  const tokens = header
+    .replace(/([a-z])([A-Z])/g, "$1 $2")
+    .toLowerCase()
+    .split(/[^a-z0-9]+/);
+  if (
+    tokens.some((token) =>
+      /^(id|sku|zip|postal|postcode|zipcode|code|phone|tel|mobile|ref|reference|tracking|year|month|day|rate|pct|percent|margin|ratio|price)$/.test(
+        token,
+      ),
+    ) ||
+    header.includes("%")
+  )
+    return false;
+  // Invoice and order numbers are identifiers, but invoice amounts are additive.
+  return (
+    !tokens.some((token) => /^(invoice|inv|account|acct|order)$/.test(token)) ||
+    tokens.some((token) =>
+      /^(amounts?|qty|quantity|revenue|costs?|totals?|subtotal|tax|fees?|hours?|units?)$/.test(
+        token,
+      ),
+    )
+  );
+}
+
+export function toWorkbook(text, name, totals) {
+  return summarizeImport(text, name, totals).spec;
+}
+
+export function summarizeImport(text, name = "Data", totals = true) {
   name = name.trim() || "Data";
   if (
     name.length > 31 ||
@@ -81,7 +112,17 @@ export function toWorkbook(text, name = "Data", totals = true) {
       }
     } else field += char;
   }
-  if (totals && numeric.includes(true)) {
+  const summedColumns = [];
+  if (totals) {
+    numeric.forEach((isNumber, index) => {
+      if (!isNumber) return;
+      const cell = rows[0][index];
+      const header = String(cell?.value ?? cell ?? "").trim();
+      if (summable(header)) summedColumns.push(header || column(index));
+      else numeric[index] = false;
+    });
+  }
+  if (summedColumns.length) {
     const total = Array.from(numeric, (isNumber, index) => {
       if (!isNumber) return index === 0 ? "Total" : null;
       const col = column(index);
@@ -96,5 +137,5 @@ export function toWorkbook(text, name = "Data", totals = true) {
   const spec = { sheets: [{ name, header: true, rows }] };
   if (new TextEncoder().encode(JSON.stringify(spec)).length > 512000)
     throw new Error("The workbook exceeds 512 KB. Import fewer rows.");
-  return spec;
+  return { spec, summedColumns };
 }

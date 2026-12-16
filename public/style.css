@@ -270,6 +270,15 @@ textarea,
   gap: 12px;
   flex-wrap: wrap;
 }
+#status {
+  scroll-margin-block: 24px;
+}
+#status button {
+  flex: 1 1 320px;
+  text-wrap: balance;
+  color: var(--ink);
+  line-height: 1.4;
+}
 .actions button {
   flex: 1;
   padding: 13px;
@@ -502,6 +511,12 @@ form input {
   margin: 0;
   accent-color: var(--ink);
   cursor: pointer;
+}
+#import-preview {
+  overflow-wrap: anywhere;
+  max-height: 5em;
+  overflow: auto;
+  color: #565952;
 }
 #import-error {
   color: #ac2916;

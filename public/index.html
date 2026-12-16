@@ -21,7 +21,7 @@
         ><a href="#workbench">Workbench</a><a href="#connect">MCP &amp; API</a
         ><a href="#credits">Pricing</a
         ><a class="badge" href="#credits"
-          ><span class="coin">◈</span><span id="balance">100</span> credits</a
+          ><span class="coin">◈</span><span id="balance">—</span> credits</a
         >
       </nav>
     </header>
@@ -160,7 +160,7 @@
                 </g>
               </svg>
             </div>
-            <div id="status">
+            <div id="status" aria-live="polite">
               Run verification to check your formulas for free.
             </div>
           </div>
@@ -384,8 +384,9 @@ curl -sS -X POST https://clearsheet.pistacks.com/api/v1/compile \
         /></label>
         <label class="totals"
           ><input id="totals" type="checkbox" checked /> Add =SUM() totals row
-          for numeric columns</label
+          for eligible numeric columns</label
         >
+        <div id="import-preview" role="status"></div>
         <div id="import-error" role="alert"></div>
         <div class="sources">
           <button type="button" id="cancel-import">Cancel</button>

@@ -7,6 +7,7 @@ const $ = (s) => document.querySelector(s),
   statusBar = $("#status");
 let key = localStorage.getItem("workspace") || crypto.randomUUID(),
   normalizedSample,
+  verifiedSample = false,
   preloading = true,
   remaining,
   running = false,
@@ -35,7 +36,7 @@ async function api(path, data, example = false) {
   ) {
     remaining = result.creditsRemaining;
     $("#balance").textContent = remaining;
-    updateCompileLabel();
+    updateCompileLabel(verifiedSample);
   }
   if (r.status === 402 && result?.verification) return result;
   if (!r.ok)
@@ -54,10 +55,16 @@ function lines() {
 function clear() {
   urls.forEach((url) => URL.revokeObjectURL(url));
   urls = [];
+  verifiedSample = false;
   output.replaceChildren();
+  output.scrollTop = 0;
+  $("#preview-tab").onclick();
+  $("#json-panel").textContent = "Verify a workbook to see its values.";
+  $("#compile").hidden = false;
   state.className = "";
   state.textContent = "Ready";
-  statusBar.textContent = "Verify for free or compile for 1 credit.";
+  statusBar.textContent =
+    "Verify for free. Unmodified samples compile for free.";
 }
 function show(tag, text) {
   const node = document.createElement(tag);
@@ -79,9 +86,11 @@ function download(body, type, name) {
 const compileDownload = document.createElement("button");
 compileDownload.className = "primary";
 compileDownload.onclick = () => run("compile", true);
-function updateCompileLabel() {
+function updateCompileLabel(sample = false) {
   compileDownload.textContent =
-    "Compile & download .xlsx · 1 credit" +
+    (sample
+      ? "Compile sample .xlsx · 0 credits"
+      : "Compile & download .xlsx · 1 credit") +
     (remaining == null ? "" : " (" + remaining + " remaining)");
 }
 function runSummary(result) {
@@ -98,10 +107,14 @@ function runSummary(result) {
   banner.append(heading);
   const cost = document.createElement("div");
   cost.textContent =
-    (result.creditsCharged === 1 ? "1 credit used" : "0 credits charged") +
-    " · " +
-    result.creditsRemaining +
-    " remaining";
+    result.isSample && result.xlsxBase64
+      ? "Sample compile · 0 credits charged (" +
+        result.creditsRemaining +
+        " remaining)"
+      : (result.creditsCharged === 1 ? "1 credit used" : "0 credits charged") +
+        " · " +
+        result.creditsRemaining +
+        " remaining";
   banner.append(cost);
   const links = document.createElement("div");
   links.className = "run-links";
@@ -119,6 +132,46 @@ function runSummary(result) {
   links.append(connect);
   banner.append(links);
 }
+function previewTable(sheet, values) {
+  if (!sheet.rows?.length) return;
+  const frame = show("div", "");
+  frame.className = "table-frame";
+  const table = document.createElement("table");
+  frame.append(table);
+  const caption = document.createElement("caption");
+  caption.textContent =
+    sheet.name +
+    (sheet.rows.length > 8 ? " · first 8 rows" : "") +
+    (sheet.rows.some((row) => row.length > 8) ? " · first 8 columns" : "");
+  table.append(caption);
+  const number = new Intl.NumberFormat("en-US", { maximumFractionDigits: 6 });
+  const percent = new Intl.NumberFormat("en-US", {
+    style: "percent",
+    maximumFractionDigits: 2,
+  });
+  const body = document.createElement("tbody");
+  sheet.rows.slice(0, 8).forEach((row, i) => {
+    const header = sheet.header && i === 0;
+    const tr = document.createElement("tr");
+    row.slice(0, 8).forEach((cell, j) => {
+      const td = document.createElement(header ? "th" : "td");
+      if (header) td.scope = "col";
+      const value =
+        values[sheet.name + "!" + String.fromCharCode(65 + j) + (i + 1)];
+      td.textContent =
+        typeof value === "number"
+          ? (cell?.format === "percent" ? percent : number).format(value)
+          : (value ?? "");
+      tr.append(td);
+    });
+    if (header) {
+      const head = document.createElement("thead");
+      head.append(tr);
+      table.append(head);
+    } else body.append(tr);
+  });
+  table.append(body);
+}
 function disableWorkbench(disabled) {
   document
     .querySelectorAll("#workbench button,#spec,#switch")
@@ -129,6 +182,7 @@ async function run(action, autoDownload = false) {
   if (running) return;
   running = true;
   let charged = false;
+  const retrySample = verifiedSample;
   disableWorkbench(true);
   clear();
   statusBar.textContent = action === "verify" ? "Verifying…" : "Compiling…";
@@ -162,17 +216,21 @@ async function run(action, autoDownload = false) {
     for (const a of v.assertions)
       show(
         "div",
-        (a.passed ? "✓ " : "✗ ") + a.label + " · " + (a.error ?? a.actual),
+        (a.passed ? "✓ " : "✗ ") +
+          a.label +
+          (a.passed ? "" : " · " + (a.error ?? a.actual)),
       );
     statusBar.textContent = verified
-      ? r.creditsCharged +
-        (r.creditsCharged === 1 ? " credit charged" : " credits charged")
+      ? ""
       : "Fix the issues above and verify again. 0 credits charged.";
     if (verified && action === "verify") {
-      updateCompileLabel();
+      verifiedSample = r.isSample ?? isSample;
+      updateCompileLabel(verifiedSample);
+      $("#compile").hidden = true;
       statusBar.append(compileDownload);
     }
     if (r.xlsxBase64) {
+      $("#compile").hidden = true;
       const link = download(
         Uint8Array.from(atob(r.xlsxBase64), (c) => c.charCodeAt(0)),
         "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -180,14 +238,28 @@ async function run(action, autoDownload = false) {
       );
       if (autoDownload) link.click();
     }
+    if (r.values) {
+      $("#json-panel").textContent = JSON.stringify(r.values, null, 2);
+      if (verified) previewTable(data.sheets[0], r.values);
+    }
     r.chartsSvg?.forEach((svg, i) => {
       const img = show("img", "");
-      img.src = download(svg, "image/svg+xml", "Chart" + (i + 1) + ".svg").href;
+      if (r.xlsxBase64)
+        img.src = download(
+          svg,
+          "image/svg+xml",
+          "Chart" + (i + 1) + ".svg",
+        ).href;
+      else {
+        img.src = URL.createObjectURL(
+          new Blob([svg], { type: "image/svg+xml" }),
+        );
+        urls.push(img.src);
+      }
       img.alt = "Rendered chart " + (i + 1);
     });
     if (r.htmlReport) download(r.htmlReport, "text/html", "Report.html");
-    if (r.values && Object.keys(r.values).length)
-      show("pre", JSON.stringify(r.values, null, 2));
+
     if (v.checksumSha256) show("pre", "SHA-256 " + v.checksumSha256);
   } catch (e) {
     state.textContent = "Error";
@@ -202,7 +274,12 @@ async function run(action, autoDownload = false) {
       action === "verify"
         ? "Review the request and verify again. 0 credits charged."
         : "Review the request before retrying.";
-    if (autoDownload) statusBar.append(compileDownload);
+    if (autoDownload) {
+      $("#compile").hidden = true;
+      verifiedSample = retrySample;
+      updateCompileLabel(verifiedSample);
+      statusBar.append(compileDownload);
+    }
   } finally {
     running = false;
     disableWorkbench(false);
@@ -248,12 +325,14 @@ async function loadSample(name, initial = false) {
       $("#sample").disabled = editor.disabled;
     } else disableWorkbench(false);
   }
-  if (!initial) await run("verify");
+  if (!initial) {
+    $("#spec-tab").onclick();
+    await run("verify");
+  }
 }
 for (const name of ["sample", "month-end", "broken-formula"])
   $("#" + name).onclick = () => loadSample(name);
-const dialog = $("#import-dialog"),
-  paste = $("#paste"),
+const paste = $("#paste"),
   file = $("#file"),
   importError = $("#import-error");
 function readImport() {
@@ -281,13 +360,14 @@ paste.oninput =
   $("#sheet-name").oninput =
   $("#totals").onchange =
     previewImport;
-$("#import").onclick = () => {
-  previewImport();
-  dialog.showModal();
+file.onchange = () => readFile(file.files[0]);
+paste.ondragover = (event) => event.preventDefault();
+paste.ondrop = (event) => {
+  if (!event.dataTransfer.files.length) return;
+  event.preventDefault();
+  readFile(event.dataTransfer.files[0]);
 };
-$("#cancel-import").onclick = () => dialog.close();
-file.onchange = async () => {
-  const selected = file.files[0];
+async function readFile(selected) {
   if (!selected) return;
   importError.textContent = "";
   file.disabled = paste.disabled = $("#convert").disabled = true;
@@ -303,7 +383,7 @@ file.onchange = async () => {
     file.value = "";
     file.disabled = paste.disabled = $("#convert").disabled = false;
   }
-};
+}
 $("#import-form").onsubmit = async (event) => {
   event.preventDefault();
   importError.textContent = "";
@@ -313,7 +393,7 @@ $("#import-form").onsubmit = async (event) => {
     normalizedSample = undefined;
     editor.scrollLeft = editor.scrollTop = 0;
     lines();
-    dialog.close();
+    $("#spec-tab").onclick();
     await run("verify");
   } catch (error) {
     importError.textContent = error.message;
@@ -329,30 +409,39 @@ async function copy(value) {
     $("#feedback").textContent = "Clipboard access unavailable.";
   }
 }
-const tabs = Array.from(document.querySelectorAll('#connect [role="tab"]'));
-tabs.forEach((tab, index) => {
-  tab.onclick = () => {
-    for (const item of tabs) {
-      const selected = item === tab;
-      item.setAttribute("aria-selected", String(selected));
-      item.tabIndex = selected ? 0 : -1;
-      $("#" + item.getAttribute("aria-controls")).hidden = !selected;
-    }
-    $("#feedback").textContent = "";
-  };
-  tab.onkeydown = (event) => {
-    const next = {
-      ArrowRight: (index + 1) % tabs.length,
-      ArrowLeft: (index + tabs.length - 1) % tabs.length,
-      Home: 0,
-      End: tabs.length - 1,
-    }[event.key];
-    if (next === undefined) return;
-    event.preventDefault();
-    tabs[next].focus();
-    tabs[next].click();
-  };
-});
+function wireTabs(tabs) {
+  tabs.forEach((tab, index) => {
+    tab.onclick = () => {
+      for (const item of tabs) {
+        const selected = item === tab;
+        item.setAttribute("aria-selected", String(selected));
+        item.tabIndex = selected ? 0 : -1;
+        $("#" + item.getAttribute("aria-controls")).hidden = !selected;
+      }
+      if (tab === $("#import")) {
+        clear();
+        statusBar.textContent =
+          "Import rows to preview your workbook for free.";
+      }
+      $("#feedback").textContent = "";
+    };
+    tab.onkeydown = (event) => {
+      const next = {
+        ArrowRight: (index + 1) % tabs.length,
+        ArrowLeft: (index + tabs.length - 1) % tabs.length,
+        Home: 0,
+        End: tabs.length - 1,
+      }[event.key];
+      if (next === undefined) return;
+      event.preventDefault();
+      tabs[next].focus();
+      tabs[next].click();
+    };
+  });
+}
+wireTabs([$("#import"), $("#spec-tab")]);
+wireTabs([$("#preview-tab"), $("#json-tab")]);
+wireTabs(Array.from(document.querySelectorAll('#connect [role="tab"]')));
 document.querySelectorAll("[data-copy]").forEach((button) => {
   button.onclick = () =>
     copy(button.parentElement.querySelector("pre").textContent);

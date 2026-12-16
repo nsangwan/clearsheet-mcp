@@ -148,7 +148,7 @@ p {
   margin: 0;
   padding-left: 20px;
 }
-[role="tabpanel"] a {
+#connect [role="tabpanel"] a {
   text-decoration: underline;
 }
 h2 {
@@ -284,14 +284,16 @@ textarea,
   padding: 13px;
 }
 .primary,
-.download {
+.download[download="Workbook.xlsx"] {
   background: var(--gold);
   border-color: #e9c200;
 }
 .primary span {
   margin: 0 0 0 8px;
 }
-#output {
+#output,
+#json-panel {
+  margin: 0;
   height: 350px;
   overflow: auto;
   padding: 24px 6%;
@@ -313,7 +315,7 @@ h3 {
 }
 #output img {
   width: 100%;
-  max-height: 220px;
+  max-height: 180px;
   display: block;
 }
 #output pre {
@@ -427,7 +429,8 @@ form input {
     display: block;
   }
   .editor,
-  #output {
+  #output,
+  #json-panel {
     height: 300px;
   }
   .actions {
@@ -466,16 +469,6 @@ form input {
   display: flex;
   align-items: center;
   gap: 10px;
-}
-#import-dialog {
-  width: min(480px, 94%);
-  padding: 24px;
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  color: var(--ink);
-}
-#import-dialog::backdrop {
-  background: #11131866;
 }
 #import-form {
   display: grid;
@@ -533,9 +526,7 @@ form input {
     font-size: 13px;
     padding: 9px;
   }
-  #import-dialog {
-    padding: 16px;
-  }
+
   #convert {
     flex: 1;
   }
@@ -556,9 +547,9 @@ form input {
   font-weight: 600;
 }
 .run-links a[data-ops-upgrade] {
-  background: var(--gold);
-  border: 1px solid var(--ink);
-  border-radius: 5px;
+  background: white;
+  border: 1px solid var(--line);
+  border-radius: 20px;
   padding: 5px 8px;
 }
 .run-links a:hover {
@@ -567,5 +558,102 @@ form input {
 @media (max-width: 600px) {
   .heading .sources button {
     flex: 1 0 auto;
+  }
+}
+
+.bar [role="tablist"] {
+  background: #e6e5de;
+  padding: 3px;
+  gap: 2px;
+  border-radius: 8px;
+}
+.bar [role="tab"] {
+  padding: 7px 12px;
+}
+.bar [aria-selected="true"] {
+  background: white;
+  color: var(--ink);
+  box-shadow: 0 1px 3px #11131820;
+}
+#csv-panel {
+  padding: 20px;
+}
+#import-form {
+  align-items: stretch;
+}
+#spec-panel {
+  padding: 0;
+}
+#output:has(.run-summary),
+#json-panel {
+  height: auto;
+  max-height: 600px;
+  padding: 14px 18px;
+}
+#json-panel {
+  white-space: pre-wrap;
+  font-size: 13px;
+}
+.pane:has(.run-summary) #status {
+  margin-top: auto;
+}
+.table-frame {
+  overflow-x: auto;
+}
+#output table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  margin: 10px 0;
+}
+#output caption {
+  text-align: left;
+  font-weight: 600;
+  margin-bottom: 4px;
+}
+#output :is(td, th) {
+  padding: 4px 6px;
+  text-align: right;
+  border-bottom: 1px solid var(--line);
+}
+#output :is(td, th):first-child {
+  text-align: left;
+}
+#output th {
+  background: #f4f3ee;
+}
+
+#output .run-summary {
+  margin-bottom: 8px;
+}
+@media (min-width: 801px) {
+  #spec-panel:not([hidden]) {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+  }
+  .editor {
+    flex: 1 0 350px;
+    min-height: 0;
+  }
+}
+@media (max-width: 800px) {
+  .desk:has(#output table) .editor {
+    height: 260px;
+  }
+  #output:has(.run-summary),
+  #json-panel {
+    padding: 12px;
+  }
+  #output table {
+    font-size: 12px;
+    min-width: max-content;
+  }
+  .bar [role="tab"] {
+    padding: 7px;
+  }
+  #csv-panel {
+    padding: 14px;
   }
 }

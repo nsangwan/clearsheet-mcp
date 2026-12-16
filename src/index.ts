@@ -16,6 +16,12 @@ import {
 } from "./mcp";
 import server from "../server.json";
 import { z } from "zod";
+import { isDeepStrictEqual } from "node:util";
+import revenue from "../public/sample.json";
+import close from "../public/month-end.json";
+import broken from "../public/broken-formula.json";
+
+const samples = [revenue, close, broken];
 const root = server.websiteUrl;
 const json = (data: unknown, status = 200) =>
   Response.json(data, { status, headers: { "Cache-Control": "no-store" } });
@@ -64,6 +70,15 @@ const worker = {
             "Content-Security-Policy",
             "default-src 'self'; script-src 'self' https://ops.pistacks.com https://static.cloudflareinsights.com; connect-src 'self' https://ops.pistacks.com https://cloudflareinsights.com; img-src 'self' blob:; object-src 'none'; frame-ancestors 'none'; base-uri 'none'",
           );
+          // Local previews must not send pageviews to the production beacon.
+          if (["localhost", "127.0.0.1", "[::1]"].includes(url.hostname))
+            return new HTMLRewriter()
+              .on('script[src="https://ops.pistacks.com/beacon.js"]', {
+                element(element) {
+                  element.remove();
+                },
+              })
+              .transform(res);
           return res;
         }
         if (
@@ -189,9 +204,10 @@ const worker = {
       async function run(action: Action, input: unknown) {
         if (action === "balance")
           return { ok: true, creditsRemaining: await balance() };
-        const sample = request.headers.get("X-ClearSheet-Sample") === "1";
+        // Compare before schema parsing can normalize or discard any input.
+        const sample = samples.some((spec) => isDeepStrictEqual(input, spec));
         event(sample ? "sample_run" : "real_run");
-        const result = await execute(action, input);
+        const result = await execute(action, input, sample);
         if (
           !sample &&
           result.ok === true &&
@@ -201,6 +217,7 @@ const worker = {
           if (
             action === "compile" &&
             result.creditsCharged === 1 &&
+            "xlsxBase64" in result &&
             result.xlsxBase64
           )
             event("own_data_compile_success");
@@ -210,6 +227,7 @@ const worker = {
       async function execute(
         action: Exclude<Action, "balance">,
         input: unknown,
+        isSample: boolean,
       ) {
         if (action === "chart") {
           const { chart, sheets, asOf, assertions } = chartInput.parse(input);
@@ -235,13 +253,23 @@ const worker = {
           book = verify(spec),
           { verification } = book;
         const ok = verification.zeroErrorProof;
+        const billing = (remaining: number, used: number) => ({
+          isSample,
+          creditsUsed: used,
+          remainingCredits: remaining,
+          creditsCharged: used,
+          creditsRemaining: remaining,
+        });
         if (action === "verify" || !ok) {
           return {
             ok,
             verification,
             values: book.values,
-            creditsCharged: 0,
-            creditsRemaining: await balance(),
+            chartsSvg:
+              isSample && ok
+                ? spec.charts?.map((c) => render(c, book))
+                : undefined,
+            ...billing(await balance(), 0),
           };
         }
         const chartsSvg = (spec.charts ?? []).map((c) => render(c, book));
@@ -252,20 +280,19 @@ const worker = {
         for (let i = 0; i < bytes.length; i += 16384)
           binary += String.fromCharCode(...bytes.subarray(i, i + 16384));
         const xlsxBase64 = btoa(binary);
-        const remaining = await ledger.debit(id);
+        const remaining = isSample ? await balance() : await ledger.debit(id);
         if (remaining === null)
           return {
             ok: false,
             error: "OUT_OF_CREDITS",
             verification,
-            creditsCharged: 0,
-            creditsRemaining: 0,
+            ...billing(0, 0),
           };
         return {
           ok: true,
           verification,
-          creditsCharged: 1,
-          creditsRemaining: remaining,
+          ...billing(remaining, isSample ? 0 : 1),
+          values: book.values,
           xlsxBase64,
           chartsSvg,
           htmlReport,

@@ -29,6 +29,12 @@ async function openApp(
     disabled: false,
     children: [],
     click: vi.fn(),
+    setAttribute(name, value) {
+      this[name] = value;
+    },
+    getAttribute(name) {
+      return this[name];
+    },
     scrollIntoView: vi.fn(),
     set textContent(value) {
       this.children = [];
@@ -184,7 +190,6 @@ it("verifies and compiles imported data without the sample flag even for identic
     sheets: [{ name: "Data", header: true, rows: [["Name"], ["Tea"]] }],
   };
   const { $, request } = await openApp(() => Response.json(workbook));
-  $("#import-dialog").close = vi.fn();
   $("#paste").value = "Name\nTea";
   await $("#import-form").onsubmit({ preventDefault() {} });
   expect($("#state").textContent).toBe("✓ Verified");
@@ -218,7 +223,7 @@ it("removes the inline action on edits and failed verification", async () => {
   const { $, request } = await openApp(() => Response.json(sample));
   await $("#verify").onclick();
   expect($("#status").children[0].textContent).toBe(
-    "Compile & download .xlsx · 1 credit",
+    "Compile sample .xlsx · 0 credits",
   );
   $("#spec").oninput();
   expect($("#status").children).toHaveLength(0);
@@ -330,7 +335,6 @@ it("imports, verifies for free and downloads one charged workbook with own-data 
       return response;
     },
   );
-  $("#import-dialog").close = vi.fn();
   $("#totals").checked = true;
   $("#paste").value = "Invoice ID,Amount\n0012,3";
   await $("#import-form").onsubmit({ preventDefault() {} });
@@ -388,4 +392,35 @@ it("warns about an already charged compile if the browser cannot create a downlo
   expect($("#status").textContent).toContain("1 credit charged");
   expect($("#status").children).toHaveLength(0);
   expect($("#compile").disabled).toBe(false);
+});
+
+it("keeps the sample preview and reports a free download", async () => {
+  vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:sample");
+  vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+  const { $ } = await openApp(
+    () => Response.json(sample),
+    (_, url) =>
+      Response.json({
+        ok: true,
+        isSample: true,
+        creditsCharged: 0,
+        creditsRemaining: 100,
+        verification: { formulaCount: 7, errors: [], assertions: [] },
+        values: { "Revenue!D6": 103000 },
+        chartsSvg: ["<svg/>"],
+        xlsxBase64: url.endsWith("/compile") ? "UEs=" : undefined,
+      }),
+  );
+  await $("#sample").onclick();
+  const button = $("#status").children[0];
+  expect(button.textContent).toBe(
+    "Compile sample .xlsx · 0 credits (100 remaining)",
+  );
+  expect($("#preview-tab")["aria-selected"]).toBe("true");
+  expect($("#json-panel").textContent).toContain("103000");
+  await button.onclick();
+  expect($("#output").children[0].children[1].textContent).toBe(
+    "Sample compile · 0 credits charged (100 remaining)",
+  );
+  expect($("#balance").textContent).toBe(100);
 });

@@ -14,7 +14,7 @@ const definitions = [
   [
     "compile_verified_xlsx",
     "compile",
-    "Create an Excel workbook with cached results. Costs one credit only on successful verification.",
+    "Create an Excel workbook with cached results. Unmodified built-in samples are free. Other successful compiles cost one credit.",
     workbook,
   ],
   [

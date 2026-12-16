@@ -93,7 +93,6 @@
         <div class="heading">
           <h2>Workbench</h2>
           <div class="sources">
-            <button id="import" aria-haspopup="dialog">Import CSV / TSV</button>
             <button id="sample" title="Quarterly revenue">
               <span>↳</span> Load Sample Spec
             </button>
@@ -106,31 +105,118 @@
         <div class="desk">
           <div class="pane">
             <div class="bar">
-              <b><span>{ }</span> Workbook spec</b
-              ><button id="format">Format JSON</button>
+              <div role="tablist" aria-label="Workbook input">
+                <button
+                  id="import"
+                  role="tab"
+                  aria-selected="true"
+                  aria-controls="csv-panel"
+                >
+                  Import CSV / TSV
+                </button>
+                <button
+                  id="spec-tab"
+                  role="tab"
+                  aria-selected="false"
+                  aria-controls="spec-panel"
+                  tabindex="-1"
+                >
+                  JSON Spec
+                </button>
+              </div>
             </div>
-            <div class="editor">
-              <pre id="lines"></pre>
-              <textarea
-                aria-label="Workbook JSON"
-                spellcheck="false"
-                wrap="off"
-                id="spec"
-              ></textarea>
+            <div id="csv-panel" role="tabpanel" aria-labelledby="import">
+              <form id="import-form">
+                <label for="paste"
+                  >Paste rows with headers or drop a CSV / TSV file</label
+                >
+                <textarea
+                  id="paste"
+                  spellcheck="false"
+                  rows="5"
+                  placeholder="Item,Amount&#10;Coffee,12&#10;Tea,8"
+                ></textarea>
+                <input
+                  id="file"
+                  type="file"
+                  accept=".csv,.tsv"
+                  aria-label="Choose CSV or TSV file"
+                />
+                <label class="sheet-name"
+                  >Sheet name
+                  <input id="sheet-name" value="Data" maxlength="31"
+                /></label>
+                <label class="totals"
+                  ><input id="totals" type="checkbox" checked /> Add =SUM()
+                  totals row for eligible numeric columns</label
+                >
+                <div id="import-preview" role="status"></div>
+                <div id="import-error" role="alert"></div>
+                <div class="sources">
+                  <button id="convert">Import &amp; verify free</button>
+                </div>
+              </form>
             </div>
-            <div class="actions">
-              <button id="verify">Verify free</button
-              ><button id="compile" class="primary">
-                Compile .xlsx <span>→</span>
-              </button>
+            <div
+              id="spec-panel"
+              role="tabpanel"
+              aria-labelledby="spec-tab"
+              hidden
+            >
+              <div class="editor">
+                <pre id="lines"></pre>
+                <textarea
+                  aria-label="Workbook JSON"
+                  spellcheck="false"
+                  wrap="off"
+                  id="spec"
+                ></textarea>
+              </div>
+              <div class="actions">
+                <button id="format">Format JSON</button
+                ><button id="verify">Verify free</button
+                ><button id="compile">Compile .xlsx <span>→</span></button>
+              </div>
             </div>
           </div>
           <div class="pane">
             <div class="bar">
-              <b><span>▤</span> Output</b
-              ><small id="state">Example preview</small>
+              <div role="tablist" aria-label="Output">
+                <button
+                  role="tab"
+                  id="preview-tab"
+                  aria-selected="true"
+                  aria-controls="output"
+                >
+                  Preview
+                </button>
+                <button
+                  role="tab"
+                  id="json-tab"
+                  aria-selected="false"
+                  aria-controls="json-panel"
+                  tabindex="-1"
+                >
+                  JSON
+                </button>
+              </div>
+              <small id="state">Example preview</small>
             </div>
-            <div id="output" aria-live="polite">
+            <pre
+              id="json-panel"
+              role="tabpanel"
+              aria-labelledby="json-tab"
+              tabindex="0"
+              hidden
+            >
+Verify a workbook to see its values.</pre>
+            <div
+              id="output"
+              role="tabpanel"
+              aria-labelledby="preview-tab"
+              tabindex="0"
+              aria-live="polite"
+            >
               <h3>Quarterly revenue</h3>
               <div class="legend">Sales in USD</div>
               <svg
@@ -172,7 +258,8 @@
           </div>
         </div>
         <div class="note">
-          1 credit per successful compile · 0 credits if verification fails
+          Built-in samples and failed checks are free. Each successful custom
+          compile costs 1 credit.
         </div>
       </section>
       <section class="lower" id="connect">
@@ -222,17 +309,17 @@
             tabindex="0"
           >
             <p>
-              Run this in a terminal. A successful compile costs 1 credit and
-              returns a base64 Excel file with C1 calculated as 30.
+              Compile the unmodified Revenue sample for 0 credits. The response
+              includes the Excel file as base64.
             </p>
             <pre>
-curl -sS -X POST https://clearsheet.pistacks.com/api/v1/compile \
+curl -fsS https://clearsheet.pistacks.com/sample.json | curl -sS -X POST https://clearsheet.pistacks.com/api/v1/compile \
   -H 'Content-Type: application/json' \
-  -H 'X-ClearSheet-Sample: 1' \
-  -d '{"sheets":[{"name":"Sales","rows":[[10,20,"=SUM(A1:B1)"]]}]}'</pre>
+  --data-binary @-</pre>
             <button data-copy>Copy curl</button>
             <p>
-              Remove the sample header for your own data. Use
+              Successful compiles of edited samples or your own data cost 1
+              credit. Use
               <code>/api/v1/verify</code> to check formulas for free.
             </p>
           </div>
@@ -368,39 +455,5 @@ curl -sS -X POST https://clearsheet.pistacks.com/api/v1/compile \
       </div>
       <a href="/.well-known/mcp.json">MCP manifest ↗</a>
     </footer>
-    <dialog id="import-dialog" aria-labelledby="import-title">
-      <form id="import-form">
-        <h3 id="import-title">Import CSV / TSV</h3>
-        <label for="paste">Paste data with headers or choose a file</label>
-        <textarea
-          id="paste"
-          autofocus
-          spellcheck="false"
-          rows="5"
-          placeholder="Item,Amount&#10;Coffee,12&#10;Tea,8"
-        ></textarea>
-        <input
-          id="file"
-          type="file"
-          accept=".csv,.tsv"
-          aria-label="Choose CSV or TSV file"
-        />
-        <label class="sheet-name"
-          >Sheet name <input id="sheet-name" value="Data" maxlength="31"
-        /></label>
-        <label class="totals"
-          ><input id="totals" type="checkbox" checked /> Add =SUM() totals row
-          for eligible numeric columns</label
-        >
-        <div id="import-preview" role="status"></div>
-        <div id="import-error" role="alert"></div>
-        <div class="sources">
-          <button type="button" id="cancel-import">Cancel</button>
-          <button class="primary" id="convert">
-            Convert to Spec &amp; Verify (free)
-          </button>
-        </div>
-      </form>
-    </dialog>
   </body>
 </html>

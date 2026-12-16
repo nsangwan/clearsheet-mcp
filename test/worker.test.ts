@@ -85,7 +85,7 @@ it("blocks billing on failed assertions", async () => {
     creditsCharged: 0,
   });
 });
-it("verifies free, debits once, returns independently hashed bytes and printable report", async () => {
+it("compiles Revenue for free, returns independently hashed bytes and printable report", async () => {
   const key = crypto.randomUUID();
   const v = await post("verify", sample, key);
   expect(v).toMatchObject({
@@ -98,8 +98,11 @@ it("verifies free, debits once, returns independently hashed bytes and printable
   const result = await post("compile", sample, key);
   expect(result).toMatchObject({
     ok: true,
-    creditsCharged: 1,
-    creditsRemaining: 99,
+    isSample: true,
+    creditsUsed: 0,
+    remainingCredits: 100,
+    creditsCharged: 0,
+    creditsRemaining: 100,
     verification: { zeroErrorProof: true, formulaCount: 7 },
   });
   const bytes = Uint8Array.from(atob(result.xlsxBase64), (c) =>
@@ -112,8 +115,46 @@ it("verifies free, debits once, returns independently hashed bytes and printable
   expect(result.htmlReport).toContain(result.chartsSvg[0]);
   expect(result.htmlReport).toContain("Verified");
   expect((await post("credits/balance", undefined, key)).creditsRemaining).toBe(
-    99,
+    100,
   );
+});
+it.each([
+  [
+    "one edited Revenue cell",
+    {
+      ...sample,
+      sheets: [
+        {
+          ...sample.sheets[0],
+          rows: sample.sheets[0].rows.map((row, i) =>
+            i === 1 ? ["Q1", 42001, ...row.slice(2)] : row,
+          ),
+        },
+      ],
+    },
+    {},
+  ],
+  [
+    "a custom workbook with a spoofed sample header",
+    { sheets: [{ name: "Custom", rows: [[123]] }] },
+    { "X-ClearSheet-Sample": "1" },
+  ],
+] as const)("charges for %s", async (_, data, headers) => {
+  const key = crypto.randomUUID();
+  expect(await post("credits/balance", undefined, key)).toMatchObject({
+    creditsRemaining: 100,
+  });
+  expect(await request("/api/v1/compile", data, key, headers)).toMatchObject({
+    ok: true,
+    isSample: false,
+    creditsUsed: 1,
+    creditsCharged: 1,
+    remainingCredits: 99,
+    creditsRemaining: 99,
+  });
+  expect(await post("credits/balance", undefined, key)).toMatchObject({
+    creditsRemaining: 99,
+  });
 });
 it("serializes concurrent debits without overdrawing", async () => {
   const ledger = env.BILLING_LEDGER.getByName("race");
@@ -278,8 +319,14 @@ it("reconciles the close and compiles a chart without counting real activity", a
   const compiled = await run("compile");
   expect(compiled).toMatchObject({
     ok: true,
-    creditsCharged: 1,
-    creditsRemaining: 99,
+    isSample: true,
+    creditsUsed: 0,
+    remainingCredits: 100,
+    creditsCharged: 0,
+    creditsRemaining: 100,
+  });
+  expect(await post("credits/balance", undefined, key)).toMatchObject({
+    creditsRemaining: 100,
   });
   expect(atob(compiled.xlsxBase64).startsWith("PK")).toBe(true);
   expect(compiled.chartsSvg[0]).toContain("November close");
@@ -305,6 +352,8 @@ it("rejects the zero budget on verify and compile without a ledger debit", async
       ok: false,
       creditsCharged: 0,
       creditsRemaining: before,
+      isSample: true,
+      creditsUsed: 0,
       verification: {
         zeroErrorProof: false,
         errors: [{ cell: "Departments!D2", code: "#DIV/0!" }],
@@ -498,10 +547,11 @@ it("returns 402 without artifacts at exhaustion and allows free verification", a
   );
   const spy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response());
   const headers = { "x-ops-telemetry-test": "1" };
-  const r = await request("/api/v1/compile", sample, key, headers);
+  const custom = { ...sample, report: false };
+  const r = await request("/api/v1/compile", custom, key, headers);
   const mcp = await request(
     "/mcp",
-    toolCall("compile_verified_xlsx", sample),
+    toolCall("compile_verified_xlsx", custom),
     key,
     headers,
   );
@@ -597,13 +647,15 @@ it("offers a hero sample link and a runnable anonymous compile alongside client 
     "https://clearsheet.pistacks.com/mcp",
   );
   expect(snippets[2]).toBe("https://clearsheet.pistacks.com/mcp");
-  const [command, content, marker, data] = snippets[0].split(/\\\n\s*/);
+  const [command, content, data] = snippets[0].split(/\\\n\s*/);
   expect(command.trim()).toBe(
-    "curl -sS -X POST https://clearsheet.pistacks.com/api/v1/compile",
+    "curl -fsS https://clearsheet.pistacks.com/sample.json | curl -sS -X POST https://clearsheet.pistacks.com/api/v1/compile",
   );
   expect(content.trim()).toBe("-H 'Content-Type: application/json'");
-  expect(marker.trim()).toBe("-H 'X-ClearSheet-Sample: 1'");
-  const body = data.match(/^-d '(.+)'$/)![1];
+  expect(data.trim()).toBe("--data-binary @-");
+  const body = await (
+    await exports.default.fetch(origin + "/sample.json")
+  ).text();
   const spy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response());
   const ctx = createExecutionContext();
   const response = await worker.fetch(
@@ -612,7 +664,6 @@ it("offers a hero sample link and a runnable anonymous compile alongside client 
       body,
       headers: {
         "Content-Type": "application/json",
-        "X-ClearSheet-Sample": "1",
         "x-ops-telemetry-test": "1",
       },
     }),
@@ -622,7 +673,9 @@ it("offers a hero sample link and a runnable anonymous compile alongside client 
   await waitOnExecutionContext(ctx);
   expect(await response.json()).toMatchObject({
     ok: true,
-    verification: { zeroErrorProof: true, formulaCount: 1 },
+    isSample: true,
+    creditsUsed: 0,
+    verification: { zeroErrorProof: true, formulaCount: 7 },
   });
   expect(
     spy.mock.calls.map(([, init]) => JSON.parse(String(init?.body)).stage),
@@ -708,7 +761,7 @@ it.each(["REST", "MCP"])(
     });
     await checkEvents("compile", book, compiled, { "X-PiStack-Internal": "1" });
     expect(
-      await checkEvents("compile", book, ["sample_run"], {
+      await checkEvents("compile", book, compiled, {
         "X-ClearSheet-Sample": "1",
       }),
     ).toMatchObject({ ok: true, creditsCharged: 1 });

@@ -22,7 +22,7 @@ const cell = z
           .describe("Literal, including text beginning with ="),
         formula: formula
           .optional()
-          .describe("Formula to compute instead of a literal"),
+          .describe("Formula used to calculate the cell value"),
         format: z
           .enum(["currency", "eur", "gbp", "aud", "percent", "date", "number"])
           .optional()
@@ -102,7 +102,7 @@ export const chart = z
       .min(1)
       .max(6)
       .optional()
-      .describe("Explicit data instead of a range"),
+      .describe("Chart data supplied directly"),
   })
   .describe("Chart from a worksheet rectangle or explicit labels and series");
 const labelField = label.min(1).describe("Check name");

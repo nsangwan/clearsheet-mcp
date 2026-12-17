@@ -643,9 +643,11 @@ it("offers a hero sample link and a runnable anonymous compile alongside client 
   const html = await (await exports.default.fetch(origin + "/")).text();
   const hero = html.split('<section class="hero">')[1].split("</section>")[0];
   expect(hero).toContain('href="#workbench"');
-  expect(hero).toContain(
-    "100 free credits · No card · 0 credits on failed verification",
+  expect(hero).toContain("100 free credits without a card");
+  expect(hero.replace(/\s+/g, " ")).toContain(
+    "Samples and formula checks are free.",
   );
+  expect(hero).toContain("$10 for 500 credits or $29 for 2,000");
   const setup = html.split('id="connect"')[1].split("</section>")[0];
   for (const text of [
     "Cursor",

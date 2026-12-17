@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>ClearSheet — Formula-verified Excel for agents</title>
+    <title>ClearSheet — Create Excel workbooks with checked formulas</title>
     <link rel="icon" href="/icon.svg" />
     <link rel="stylesheet" href="/style.css" />
     <script
@@ -18,89 +18,29 @@
       <nav>
         <a class="brand" href="/"
           ><img src="/icon.svg" width="37" alt="" />ClearSheet</a
-        ><a href="#workbench">Workbench</a><a href="#connect">MCP &amp; API</a
-        ><a href="#credits">Pricing</a
-        ><a class="badge" href="#credits"
-          ><span class="coin">◈</span><span id="balance">—</span> credits</a
+        ><a href="#connect">MCP &amp; API</a>
+        <a href="#credits" class="balance"
+          ><span id="balance">—</span> credits</a
         >
       </nav>
     </header>
     <main>
       <section class="hero">
-        <div>
-          <h1>Excel you can <em>verify.</em></h1>
-          <p>
-            Paste rows or upload a CSV or TSV file. Verify formulas for free,
-            then download your Excel workbook.
-          </p>
-          <div class="try">
-            <a class="primary" href="#workbench">Import data ↓</a>
-            <strong>
-              100 free credits · No card · 0 credits on failed verification
-            </strong>
-          </div>
-        </div>
-        <svg class="art" aria-hidden="true" viewBox="0 0 350 208" fill="none">
-          <defs>
-            <pattern
-              id="dots"
-              width="14"
-              height="14"
-              patternUnits="userSpaceOnUse"
-            >
-              <circle cx="2" cy="2" r="1" fill="#c7c5b9" />
-            </pattern>
-          </defs>
-          <rect x="0" y="12" width="348" height="186" fill="url(#dots)" />
-          <g
-            stroke="#111318"
-            stroke-width="2"
-            stroke-linejoin="round"
-            transform="rotate(-7 178 108)"
+        <h1>Turn your table into an Excel workbook</h1>
+        <p>
+          <a href="#workbench">Paste a table, upload CSV or TSV</a> or send data
+          via <a href="#connect">MCP</a>. Download an .xlsx with
+          <code>=SUM(...)</code> totals and see the formula check summary.
+        </p>
+        <p class="price">
+          You get 100 free credits without a card. Samples and formula checks
+          are free. Creating a custom .xlsx costs 1 credit.
+          <a href="#credits"
+            >Polar packs are $10 for 500 credits or $29 for 2,000.</a
           >
-            <rect
-              x="81"
-              y="36"
-              width="206"
-              height="146"
-              rx="7"
-              fill="#111318"
-            />
-            <rect x="74" y="29" width="206" height="146" rx="7" fill="white" />
-            <path d="M74 54V36q0-7 7-7h192q7 0 7 7v18Z" fill="#ffd400" />
-            <path
-              d="M74 54H280M105 54V175M160 54V175M220 54V175M74 84H280M74 114H280M74 144H280"
-              stroke-width="1.3"
-            />
-            <path d="M115 123l29-21 32 4 30-35 28-6" stroke-width="4" />
-            <path d="M219 59l15 6-7 14" stroke-width="4" />
-            <path
-              d="M87 42h8m7 0h8m7 0h8M86 69h8m-8 30h8m-8 30h8m-8 30h8"
-              stroke-width="3"
-            />
-          </g>
-          <g stroke="#111318" stroke-width="2.4">
-            <circle cx="268" cy="143" r="42" fill="#ffd400" />
-            <path d="m247 143 14 14 28-31" stroke-width="7" />
-            <path
-              d="M48 61 30 56m29-8L48 31m24 8-2-14M295 50l12-14m-5 26 20-4"
-            />
-          </g>
-        </svg>
+        </p>
       </section>
-      <section id="workbench">
-        <div class="heading">
-          <h2>Workbench</h2>
-          <div class="sources">
-            <button id="sample" title="Quarterly revenue">
-              <span>↳</span> Load Sample Spec
-            </button>
-            <button id="month-end">Month-End Close · P&amp;L + Variance</button>
-            <button id="broken-formula">
-              Broken Formula Proof · 0 credits
-            </button>
-          </div>
-        </div>
+      <section id="workbench" aria-label="Create a workbook">
         <div class="desk">
           <div class="pane">
             <div class="bar">
@@ -111,7 +51,7 @@
                   aria-selected="true"
                   aria-controls="csv-panel"
                 >
-                  Import CSV / TSV
+                  CSV or TSV
                 </button>
                 <button
                   id="spec-tab"
@@ -120,19 +60,19 @@
                   aria-controls="spec-panel"
                   tabindex="-1"
                 >
-                  JSON Spec
+                  JSON
                 </button>
               </div>
             </div>
             <div id="csv-panel" role="tabpanel" aria-labelledby="import">
               <form id="import-form">
                 <label for="paste"
-                  >Paste rows with headers or drop a CSV / TSV file</label
+                  >Paste rows with headers or drop a file here</label
                 >
                 <textarea
                   id="paste"
                   spellcheck="false"
-                  rows="5"
+                  rows="3"
                   placeholder="Item,Amount&#10;Coffee,12&#10;Tea,8"
                 ></textarea>
                 <input
@@ -153,8 +93,9 @@
                 <div id="import-error" role="alert"></div>
                 <div class="sources">
                   <button id="convert" class="primary">
-                    Import &amp; verify free
+                    Check formulas for free
                   </button>
+                  <button type="button" id="sample">Try sample</button>
                 </div>
               </form>
             </div>
@@ -218,53 +159,111 @@ Verify a workbook to see its values.</pre>
               tabindex="0"
               aria-live="polite"
             >
-              <h3>Quarterly revenue</h3>
-              <div class="legend">Sales in USD</div>
-              <svg
-                viewBox="0 0 480 212"
-                class="example"
-                role="img"
-                aria-label="Example quarterly sales chart"
-              >
-                <path
-                  stroke="#e5e4de"
-                  d="M45 24h425M45 64h425M45 104h425M45 144h425M45 184h425"
-                />
-                <g fill="#71716b">
-                  <text y="28">80k</text>
-                  <text y="68">60k</text>
-                  <text y="108">40k</text>
-                  <text y="148">20k</text>
-                  <text y="188">0</text>
-                </g>
-                <path
-                  fill="#ffd400"
-                  d="M68 184V100h60v84M174 184V68h60v116M280 184V82h60v102M386 184V32h60v152"
-                />
-                <g text-anchor="middle">
-                  <text x="98" y="93">$42k</text>
-                  <text x="204" y="61">$58k</text>
-                  <text x="310" y="75">$51k</text>
-                  <text x="416" y="25">$76k</text>
-                  <text x="98" y="205">Q1</text>
-                  <text x="204" y="205">Q2</text>
-                  <text x="310" y="205">Q3</text>
-                  <text x="416" y="205">Q4</text>
-                </g>
-              </svg>
+              <h2>Quarterly revenue</h2>
+              <table class="example">
+                <thead>
+                  <tr>
+                    <th>Quarter</th>
+                    <th>Sales</th>
+                    <th>Costs</th>
+                    <th>Profit</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td>Q1</td>
+                    <td>42,000</td>
+                    <td>26,000</td>
+                    <td>16,000</td>
+                  </tr>
+                  <tr>
+                    <td>Q2</td>
+                    <td>58,000</td>
+                    <td>30,000</td>
+                    <td>28,000</td>
+                  </tr>
+                  <tr>
+                    <td>Q3</td>
+                    <td>51,000</td>
+                    <td>28,000</td>
+                    <td>23,000</td>
+                  </tr>
+                  <tr>
+                    <td>Q4</td>
+                    <td>76,000</td>
+                    <td>40,000</td>
+                    <td>36,000</td>
+                  </tr>
+                </tbody>
+                <tfoot>
+                  <tr>
+                    <th>Total</th>
+                    <td>227,000</td>
+                    <td>124,000</td>
+                    <td>$103,000</td>
+                  </tr>
+                </tfoot>
+              </table>
+              <p>
+                Excel calculates total profit with <code>=SUM(D2:D5)</code>.
+              </p>
             </div>
             <div id="status" aria-live="polite">
-              Run verification to check your formulas for free.
+              Check your data to preview the workbook before downloading.
             </div>
           </div>
         </div>
-        <div class="note">
-          Built-in samples and failed checks are free. Each successful custom
-          compile costs 1 credit.
+        <details class="examples">
+          <summary>More sample workbooks</summary>
+          <button id="month-end">Check month-end profit and loss</button>
+          <button id="broken-formula">See a formula error</button>
+        </details>
+      </section>
+      <section class="lower" id="credits">
+        <h2>Credit packs</h2>
+        <div>
+          <p>
+            Buy credits through Polar and redeem your license below. Purchased
+            credits never expire.
+          </p>
+          <div class="packs">
+            <a
+              href="https://buy.polar.sh/polar_cl_nQPtlPd2Yfnh5jXgud3w40IdkbroAqFWbrcL22pDYzD"
+              data-ops-upgrade
+              data-ops-stage="upgrade_click"
+              data-ops-context="credits:cs5h"
+              target="_blank"
+              rel="noopener noreferrer"
+              >500 credits <strong>$10 ↗</strong></a
+            ><a
+              href="https://buy.polar.sh/polar_cl_ebjKwyJwdeOWCcf34TpxpDx8QL5cjC9p0Hezs2kQp1J"
+              data-ops-upgrade
+              data-ops-stage="upgrade_click"
+              data-ops-context="credits:cs2k"
+              target="_blank"
+              rel="noopener noreferrer"
+              >2,000 credits <strong>$29 ↗</strong></a
+            >
+          </div>
+          <p>
+            Save your <a href="#key">workspace key</a> before redeeming. This
+            browser stores it locally. Anyone with the key can spend your
+            credits.
+          </p>
+          <form>
+            <input
+              type="password"
+              autocomplete="off"
+              aria-label="Polar license key"
+              placeholder="CS5H-… or CS2K-…"
+              required
+            /><button class="primary">Redeem license</button>
+          </form>
+          <p id="message" role="alert"></p>
         </div>
       </section>
       <section class="lower" id="connect">
-        <h2>Connect an agent or API</h2>
+        <h2>MCP and API setup</h2>
         <div>
           <div role="tablist" aria-label="Setup instructions">
             <button
@@ -413,48 +412,6 @@ curl -fsS https://clearsheet.pistacks.com/sample.json | curl -sS -X POST https:/
             <button>Use this workspace</button>
           </form>
           <p id="feedback" role="status"></p>
-        </div>
-      </section>
-      <section class="lower" id="credits">
-        <h2>Credit packs</h2>
-        <div>
-          <p>
-            Start with 100 credits. No card required. Purchased credits never
-            expire.
-          </p>
-          <div class="packs">
-            <a
-              href="https://buy.polar.sh/polar_cl_nQPtlPd2Yfnh5jXgud3w40IdkbroAqFWbrcL22pDYzD"
-              data-ops-upgrade
-              data-ops-stage="upgrade_click"
-              data-ops-context="credits:cs5h"
-              target="_blank"
-              rel="noopener noreferrer"
-              >500 credits <strong>$10 ↗</strong></a
-            ><a
-              href="https://buy.polar.sh/polar_cl_ebjKwyJwdeOWCcf34TpxpDx8QL5cjC9p0Hezs2kQp1J"
-              data-ops-upgrade
-              data-ops-stage="upgrade_click"
-              data-ops-context="credits:cs2k"
-              target="_blank"
-              rel="noopener noreferrer"
-              >2,000 credits <strong>$29 ↗</strong></a
-            >
-          </div>
-          <p>
-            Save your workspace key before redeeming. This browser stores it
-            locally. Anyone with the key can spend your credits.
-          </p>
-          <form>
-            <input
-              type="password"
-              autocomplete="off"
-              aria-label="Polar license key"
-              placeholder="CS5H-… or CS2K-…"
-              required
-            /><button class="primary">Redeem license</button>
-          </form>
-          <p id="message" role="status"></p>
         </div>
       </section>
     </main>

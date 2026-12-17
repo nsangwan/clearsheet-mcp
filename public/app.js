@@ -66,8 +66,7 @@ function clear() {
   awaitingCredits = false;
   state.className = "";
   state.textContent = "Ready";
-  statusBar.textContent =
-    "Verify for free. Unmodified samples compile for free.";
+  statusBar.textContent = "Check formulas for free before downloading.";
 }
 function show(tag, text) {
   const node = document.createElement(tag);
@@ -106,7 +105,7 @@ function runSummary(result) {
   }
   if (result.verification) {
     const { formulaCount, errors } = result.verification;
-    const heading = document.createElement("h3");
+    const heading = document.createElement("h2");
     heading.textContent =
       formulaCount +
       (formulaCount === 1 ? " formula" : " formulas") +
@@ -126,9 +125,15 @@ function runSummary(result) {
         result.creditsRemaining +
         " remaining";
   if (result.creditsRemaining != null) banner.append(cost);
+  if (
+    !result.xlsxBase64 &&
+    result.error !== "OUT_OF_CREDITS" &&
+    result.creditsRemaining !== 0
+  )
+    return;
   const links = document.createElement("div");
   links.className = "run-links";
-  if (result.xlsxBase64) links.textContent = "Add credits with Polar";
+  if (result.xlsxBase64) links.textContent = "Buy more credits on Polar";
   for (const pack of document.querySelectorAll("#credits .packs a")) {
     const link = pack.cloneNode(true);
     link.dataset.opsContext = pack.dataset.opsContext.replace(
@@ -139,7 +144,7 @@ function runSummary(result) {
   }
   const connect = document.createElement("a");
   connect.href = "#connect";
-  connect.textContent = "MCP setup ↓";
+  connect.textContent = "MCP setup";
   links.append(connect);
   banner.append(links);
 }
@@ -369,7 +374,7 @@ async function loadSample(name, initial = false) {
     } else disableWorkbench(false);
   }
   if (!initial) {
-    $("#spec-tab").onclick();
+    if (name !== "sample") $("#spec-tab").onclick();
     await run("verify");
   }
 }
@@ -387,7 +392,8 @@ function readImport() {
 }
 function previewImport() {
   clear();
-  statusBar.textContent = "Import rows to preview your workbook for free.";
+  statusBar.textContent =
+    "You can review the results before spending a credit.";
   const preview = $("#import-preview");
   importError.textContent = "";
   preview.textContent = "";

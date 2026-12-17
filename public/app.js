@@ -86,9 +86,9 @@ function download(body, type, name) {
   return a;
 }
 const compileDownload = document.createElement("button");
-compileDownload.className = "primary";
 compileDownload.onclick = () => run("compile", true);
 function updateCompileLabel(sample = false) {
+  compileDownload.className = sample ? "primary sample-download" : "primary";
   compileDownload.textContent =
     (sample
       ? "Compile sample .xlsx · 0 credits"
@@ -331,7 +331,14 @@ async function run(action, autoDownload = false) {
   } finally {
     running = false;
     disableWorkbench(false);
-    statusBar.scrollIntoView({ block: "nearest" });
+    const csvPanel = $("#csv-panel");
+    if (
+      verifiedSample &&
+      !csvPanel.hidden &&
+      globalThis.matchMedia?.("(max-width: 800px)").matches
+    )
+      csvPanel.scrollIntoView({ block: "start" });
+    else statusBar.scrollIntoView({ block: "nearest" });
   }
 }
 editor.oninput = () => {

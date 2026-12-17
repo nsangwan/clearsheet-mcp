@@ -576,6 +576,16 @@ form input {
   }
 }
 @media (max-width: 800px) {
+  /* Keep the free sample action and CSV controls together above the chart. */
+  .desk:has(#import[aria-selected="true"]):has(.sample-download) {
+    #output,
+    #json-panel {
+      order: 1;
+    }
+    #status {
+      border-top: 0;
+    }
+  }
   .desk:has(#output table) .editor {
     height: 260px;
   }

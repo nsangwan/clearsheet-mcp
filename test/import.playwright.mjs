@@ -81,6 +81,31 @@ try {
   );
   assert.equal(rows[1][3].format, "percent");
   assert.equal(rows[3][3], null);
+
+  const draft = await page.inputValue("#paste");
+  for (const [width, height] of [
+    [320, 568],
+    [375, 667],
+    [390, 844],
+    [1440, 900],
+  ]) {
+    await page.setViewportSize({ width, height });
+    await page.goto(target.href);
+    await page.fill("#paste", draft);
+    await page.click("#sample");
+    await page.getByRole("button", { name: /sample .*0 credits/i }).waitFor({
+      timeout: 5000,
+    });
+    assert.equal(await page.getAttribute("#import", "aria-selected"), "true");
+    assert.equal(await page.inputValue("#paste"), draft);
+    for (const selector of ["#paste", "#file", "#convert", "#status button"]) {
+      const box = await page.locator(selector).boundingBox();
+      assert.ok(
+        box && box.y >= -1 && box.y + box.height <= height + 1,
+        `${selector} out of view after Try sample at ${width}×${height}`,
+      );
+    }
+  }
   assert.deepEqual(errors, []);
 } finally {
   await browser.close();

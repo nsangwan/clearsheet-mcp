@@ -73,7 +73,7 @@ node -e 'const r=require("./result.json"); if(!r.ok)throw Error(JSON.stringify(r
 }
 ```
 
-Rows begin at A1. Sparse cells may supplement rows without overlapping them. Use numbers, booleans, strings, null, or a cell object with either `value` or `formula`. Strings beginning with `=` are formulas. Wrap untrusted text in `{"value":"=literal"}` to preserve it as text. Display formats are `currency`, `percent`, `number` and `date`. Dates use Excel serial values.
+Rows begin at A1. Sparse cells may supplement rows without overlapping them. Use numbers, booleans, strings, null, or a cell object with either `value` or `formula`. Strings beginning with `=` are formulas. Wrap untrusted text in `{"value":"=literal"}` to preserve it as text. Display formats are `currency` ($), `eur` (€), `gbp` (£), `aud` (A$), `percent`, `number` and `date`. Dates use Excel serial values.
 
 The parser accepts Excel A1 syntax, absolute and mixed references, quoted cross-sheet references, rectangular ranges, comparisons, arithmetic, unary signs, percent and concatenation. The supported functions are SUM, AVERAGE, MIN, MAX, COUNT, COUNTA, COUNTIF, SUMIF, SUMIFS, IF, IFERROR, AND, OR, NOT, ROUND, ROUNDUP, ROUNDDOWN, ABS, INT, MOD, NPV, IRR, PMT, VLOOKUP, INDEX, MATCH, CONCAT, LEFT, RIGHT, LEN, TEXT and TODAY.
 

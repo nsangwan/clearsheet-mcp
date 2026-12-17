@@ -10,7 +10,36 @@ function delimiter(text) {
   return ",";
 }
 
-function literal(text) {
+const currencies = { $: "currency", "€": "eur", "£": "gbp", A$: "aud" };
+
+function formattedNumber(text) {
+  const accounting = text.startsWith("(") && text.endsWith(")");
+  const match = /^([+-]?)(A\$|[$€£])?\s*([\d.,]+)(%?)$/.exec(
+    accounting ? text.slice(1, -1).trim() : text,
+  );
+  if (!match) return;
+  const [, sign, symbol, digits, percent] = match;
+  if ((accounting && sign) || (symbol && percent) || /^0\d/.test(digits))
+    return;
+
+  // Validate grouping before removing separators. A lone dot stays decimal.
+  let decimal;
+  if (/^[1-9]\d{0,2}(?:,\d{3})+(?:\.\d+)?$/.test(digits))
+    decimal = digits.replaceAll(",", "");
+  else if (/^(?:\d+|[1-9]\d{0,2}(?:\.\d{3})+),\d+$/.test(digits))
+    decimal = digits.replaceAll(".", "").replace(",", ".");
+  else if (/^(?:\d+(?:\.\d+)?|\.\d+)$/.test(digits)) decimal = digits;
+  else return;
+  if (/^\d{16}/.test(decimal)) return;
+  const amount = Number(decimal + (percent ? "e-2" : ""));
+  if (!Number.isFinite(amount)) return;
+  return {
+    value: accounting || sign === "-" ? -amount : amount,
+    format: percent ? "percent" : (currencies[symbol] ?? "number"),
+  };
+}
+
+function literal(text, header) {
   if (
     text.length > 32767 ||
     /[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff\ud800-\udfff]/u.test(text)
@@ -26,6 +55,8 @@ function literal(text) {
     Number.isFinite(Number(trimmed))
   )
     return Number(trimmed);
+  const formatted = !header && formattedNumber(trimmed);
+  if (formatted) return formatted;
   // ClearSheet interprets bare strings starting with "=" as formulas.
   return /^[=+@-]/.test(trimmed) ? { value: text } : text || null;
 }
@@ -82,7 +113,8 @@ export function summarizeImport(text, name = "Data", totals = true) {
     throw new Error("Import a smaller selection (512 KB maximum).");
   const separator = delimiter(text);
   const rows = [],
-    numeric = [];
+    numeric = [],
+    formats = [];
   let row = [],
     field = "",
     quoted = false,
@@ -100,10 +132,16 @@ export function summarizeImport(text, name = "Data", totals = true) {
       quoted = true;
     } else if (char === separator || char === "\n" || char === undefined) {
       if (++cells > 10000) throw new Error("Import up to 10,000 cells.");
-      const value = literal(field);
+      const value = literal(field, rows.length === 0);
       const index = row.length;
-      if (rows.length && value !== null && numeric[index] !== false)
-        numeric[index] = typeof value === "number";
+      if (rows.length && value !== null && numeric[index] !== false) {
+        const format = value?.format;
+        numeric[index] =
+          typeof (value?.value ?? value) === "number" && format !== "percent";
+        if (format)
+          formats[index] =
+            formats[index] && formats[index] !== format ? "number" : format;
+      }
       row.push(value);
       field = "";
       if (char !== separator) {
@@ -112,13 +150,20 @@ export function summarizeImport(text, name = "Data", totals = true) {
       }
     } else field += char;
   }
+  // Apply the inferred display format to plain amounts in formatted columns.
+  for (const row of rows.slice(1))
+    row.forEach((value, index) => {
+      if (typeof value === "number" && numeric[index] && formats[index])
+        row[index] = { value, format: formats[index] };
+    });
   const summedColumns = [];
   if (totals) {
     numeric.forEach((isNumber, index) => {
       if (!isNumber) return;
       const cell = rows[0][index];
       const header = String(cell?.value ?? cell ?? "").trim();
-      if (summable(header)) summedColumns.push(header || column(index));
+      if (formats[index] || summable(header))
+        summedColumns.push(header || column(index));
       else numeric[index] = false;
     });
   }
@@ -126,7 +171,9 @@ export function summarizeImport(text, name = "Data", totals = true) {
     const total = Array.from(numeric, (isNumber, index) => {
       if (!isNumber) return index === 0 ? "Total" : null;
       const col = column(index);
-      return `=SUM(${col}2:${col}${rows.length})`;
+      const formula = `=SUM(${col}2:${col}${rows.length})`;
+      const format = formats[index];
+      return format ? { formula, format } : formula;
     });
     if (cells + total.length > 10000)
       throw new Error(

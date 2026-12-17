@@ -1,3 +1,8 @@
+import csv from "./currency.csv?raw";
+import { writeXlsx } from "../src/engine/xlsxWriter";
+import { XMLParser } from "fast-xml-parser";
+import { unzipSync, strFromU8 } from "fflate";
+
 import { expect, it } from "vitest";
 import { summarizeImport, toWorkbook } from "../public/import.js";
 import { verify } from "../src/engine/evaluator";
@@ -140,4 +145,82 @@ it("only sums additive numeric columns and reports the same headers", () => {
     included.map(() => expect.stringMatching(/^=SUM\(/)),
   );
   expect(toWorkbook("ID,SKU\n123,456").sheets[0].rows).toHaveLength(2);
+});
+
+it("exports #104 with four verified numeric totals and matching Excel styles", () => {
+  const { spec, summedColumns } = summarizeImport(csv);
+  expect(summedColumns).toEqual(["USD", "Comma", "EUR", "Plain"]);
+  const book = verify(spec);
+  expect(book.verification).toMatchObject({ formulaCount: 4, errors: [] });
+  const files = unzipSync(writeXlsx(book));
+  const parse = (path) =>
+    new XMLParser({ ignoreAttributes: false }).parse(strFromU8(files[path]));
+  const styles = parse("xl/styles.xml").styleSheet;
+  const sheet = parse("xl/worksheets/sheet1.xml").worksheet;
+  const formats = Object.fromEntries(
+    styles.numFmts.numFmt.map((f) => [f["@_numFmtId"], f["@_formatCode"]]),
+  );
+  expect(formats).toEqual({
+    164: '"$"#,##0.00',
+    165: '"€"#,##0.00',
+    166: '"£"#,##0.00',
+    167: '"A$"#,##0.00',
+  });
+  const expected = [
+    [1250.5, 1250.5, 95, 100],
+    [450, 450, 10.5, 50],
+    [1700.5, 1700.5, 105.5, 150],
+  ];
+  for (const [i, row] of expected.entries()) {
+    for (const [j, n] of row.entries()) {
+      const col = "BCDE"[j];
+      const cell = sheet.sheetData.row[i + 1].c[j + 1];
+      expect(cell).toMatchObject({ "@_r": col + (i + 2), "@_t": "n", v: n });
+      expect(styles.cellXfs.xf[cell["@_s"] ?? 0]["@_numFmtId"]).toBe(
+        ["164", "4", "165", "0"][j],
+      );
+      if (i === 2) expect(cell.f).toBe(`SUM(${col}2:${col}3)`);
+    }
+  }
+});
+
+it.each([
+  ["-$450.00", -450, "currency"],
+  ["($450.00)", -450, "currency"],
+  ["£95.00", 95, "gbp"],
+  ["A$1,200.00", 1200, "aud"],
+  ["€1.250,50", 1250.5, "eur"],
+  ["-€10,50", -10.5, "eur"],
+  ["1.250,50", 1250.5, "number"],
+  ["1,250", 1250, "number"],
+  ["12.5%", 0.125, "percent"],
+  ["(4.2%)", -0.042, "percent"],
+])("imports %s and respects percentage semantics", (input, value, format) => {
+  const { spec, summedColumns } = summarizeImport("Item\tPrice\nA\t" + input);
+  const rows = spec.sheets[0].rows;
+  expect(rows[1][1]).toEqual({ value, format });
+  if (format === "percent") {
+    expect(summedColumns).toEqual([]);
+    expect(rows).toHaveLength(2);
+  } else {
+    expect(rows[2][1]).toEqual({ formula: "=SUM(B2:B2)", format });
+    expect(verify(spec).values["Data!B3"]).toBe(value);
+  }
+});
+
+it("preserves dates, codes and invalid grouping", () => {
+  const texts = [
+    "00123",
+    "2026-12-17",
+    "12/04/2026",
+    "SKU-12",
+    "1,23,456",
+    "$12,34.56",
+    "1.2.3",
+  ];
+  expect(
+    toWorkbook(
+      "ID\tValue\n" + texts.map((t) => "A\t" + t).join("\n"),
+    ).sheets[0].rows.slice(1),
+  ).toEqual(texts.map((t) => ["A", t]));
 });

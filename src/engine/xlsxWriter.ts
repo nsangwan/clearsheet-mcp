@@ -110,11 +110,33 @@ const override = (path: string, type: string) =>
   '.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.' +
   type +
   '+xml"/>';
-const formats = [0, 164, 10, 14, 4];
+const currencySymbols = ["$", "€", "£", "A$"];
+const customFormats = currencySymbols
+  .map(
+    (symbol, i) =>
+      `<numFmt numFmtId="${164 + i}" formatCode="&quot;${symbol}&quot;#,##0.00"/>`,
+  )
+  .join("");
+const formatIds = {
+  currency: 164,
+  percent: 10,
+  date: 14,
+  number: 4,
+  eur: 165,
+  gbp: 166,
+  aud: 167,
+};
+const formats = [0, ...Object.values(formatIds)];
 const styles =
   '<styleSheet xmlns="' +
   ns +
-  '"><numFmts count="1"><numFmt numFmtId="164" formatCode="&quot;$&quot;#,##0.00"/></numFmts><fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts><fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FFFFD400"/><bgColor indexed="64"/></patternFill></fill></fills><borders count="1"><border/></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="15">' +
+  '"><numFmts count="' +
+  currencySymbols.length +
+  '">' +
+  customFormats +
+  '</numFmts><fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts><fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FFFFD400"/><bgColor indexed="64"/></patternFill></fill></fills><borders count="1"><border/></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="' +
+  formats.length * 3 +
+  '">' +
   [0, 1, 2]
     .flatMap((k) =>
       formats.map(
@@ -166,10 +188,8 @@ export function writeXlsx(book: Verified) {
       const v = book.values[key],
         f = c.formula !== undefined;
       const style =
-        (!c.format
-          ? 0
-          : { currency: 1, percent: 2, date: 3, number: 4 }[c.format]) +
-        (sheet.header && y === 1 ? 10 : c.bold ? 5 : 0);
+        (c.format ? formats.indexOf(formatIds[c.format]) : 0) +
+        formats.length * (sheet.header && y === 1 ? 2 : c.bold ? 1 : 0);
       const type =
         typeof v === "string"
           ? f

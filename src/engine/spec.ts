@@ -24,7 +24,7 @@ const cell = z
           .optional()
           .describe("Formula to compute instead of a literal"),
         format: z
-          .enum(["currency", "percent", "date", "number"])
+          .enum(["currency", "eur", "gbp", "aud", "percent", "date", "number"])
           .optional()
           .describe("Excel display format"),
         bold: z.boolean().optional().describe("Apply bold type"),

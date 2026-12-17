@@ -1,0 +1,87 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { chromium } from "playwright";
+
+const browser = await chromium.launch({
+  channel: "chrome",
+  chromiumSandbox: true,
+});
+try {
+  const target = new URL(process.argv[2] ?? "http://localhost:5101");
+  const page = await browser.newPage();
+  await page.route(
+    (url) => url.origin === target.origin,
+    (route) =>
+      route.continue({
+        headers: { ...route.request().headers(), "X-PiStack-Internal": "1" },
+      }),
+  );
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  page.on("console", (message) => {
+    if (message.type() === "error") errors.push(message.text());
+  });
+  await page.goto(target.href);
+  async function check(input, headers, expected, totals) {
+    await page.fill("#paste", input);
+    assert.equal(
+      await page.textContent("#import-preview"),
+      "Will sum " + headers,
+    );
+    const response = page.waitForResponse((r) =>
+      r.url().endsWith("/api/v1/verify"),
+    );
+    await page.click("#convert");
+    const { verification, values } = await (await response).json();
+    assert.deepEqual(verification.errors, []);
+    assert.equal(verification.formulaCount, totals.length);
+    await page
+      .locator("#state")
+      .filter({ hasText: "✓ Verified" })
+      .waitFor({ timeout: 5000 });
+    const rows = JSON.parse(await page.inputValue("#spec")).sheets[0].rows;
+    for (const [i, row] of expected.entries()) {
+      for (const [j, n] of row.entries()) {
+        const cell = rows[i + 1][j + 1];
+        assert.equal(cell?.value ?? cell, n);
+        assert.equal(
+          values["Data!" + String.fromCharCode(66 + j) + (i + 2)],
+          n,
+        );
+      }
+    }
+    const formulas = totals.map((n, j) => {
+      const col = String.fromCharCode(66 + j);
+      const cell = rows.at(-1)[j + 1];
+      const formula = cell?.formula ?? cell;
+      assert.equal(formula, `=SUM(${col}2:${col}3)`);
+      assert.equal(values["Data!" + col + "4"], n);
+      return formula;
+    });
+    console.log(headers, formulas, totals, "0 blank totals");
+    return rows;
+  }
+  await check(
+    await readFile(new URL("./currency.csv", import.meta.url), "utf8"),
+    "USD, Comma, EUR, Plain",
+    [
+      [1250.5, 1250.5, 95, 100],
+      [450, 450, 10.5, 50],
+    ],
+    [1700.5, 1700.5, 105.5, 150],
+  );
+  const rows = await check(
+    "Item\tGBP\tUSD\tDiscount\nA\t£95.00\t($450.00)\t12.5%\nB\t£5.00\t$500\t(4.2%)",
+    "GBP, USD",
+    [
+      [95, -450, 0.125],
+      [5, 500, -0.042],
+    ],
+    [100, 50],
+  );
+  assert.equal(rows[1][3].format, "percent");
+  assert.equal(rows[3][3], null);
+  assert.deepEqual(errors, []);
+} finally {
+  await browser.close();
+}

@@ -161,6 +161,23 @@ function previewTable(sheet, values) {
     style: "percent",
     maximumFractionDigits: 2,
   });
+  const formats = {
+    percent,
+    number: new Intl.NumberFormat("en-US", {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    }),
+  };
+  for (const [key, currency] of Object.entries({
+    currency: "USD",
+    eur: "EUR",
+    gbp: "GBP",
+    aud: "AUD",
+  }))
+    formats[key] = new Intl.NumberFormat("en-US", {
+      style: "currency",
+      currency,
+    });
   const body = document.createElement("tbody");
   rows.slice(0, 8).forEach((row, i) => {
     const header = sheet.header && i === 0;
@@ -172,7 +189,7 @@ function previewTable(sheet, values) {
         values[sheet.name + "!" + String.fromCharCode(65 + j) + (i + 1)];
       td.textContent =
         typeof value === "number"
-          ? (cell?.format === "percent" ? percent : number).format(value)
+          ? (formats[cell?.format] ?? number).format(value)
           : (value ?? "");
       tr.append(td);
     });

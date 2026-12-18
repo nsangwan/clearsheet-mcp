@@ -133,7 +133,8 @@ function runSummary(result) {
     return;
   const links = document.createElement("div");
   links.className = "run-links";
-  if (result.xlsxBase64) links.textContent = "Buy more credits on Polar";
+  if (result.xlsxBase64)
+    links.textContent = "Need more volume or team MCP credits?";
   for (const pack of document.querySelectorAll("#credits .packs a")) {
     const link = pack.cloneNode(true);
     link.dataset.opsContext = pack.dataset.opsContext.replace(
@@ -144,7 +145,7 @@ function runSummary(result) {
   }
   const connect = document.createElement("a");
   connect.href = "#connect";
-  connect.textContent = "MCP setup";
+  connect.textContent = "Connect MCP";
   links.append(connect);
   banner.append(links);
 }
@@ -307,6 +308,13 @@ async function run(action, autoDownload = false) {
       img.alt = "Rendered chart " + (i + 1);
     });
     if (r.htmlReport) download(r.htmlReport, "text/html", "Report.html");
+    if (r.xlsxBase64) {
+      const upgrade = document.createElement("a");
+      upgrade.href = "#credits";
+      upgrade.className = "status-upgrade";
+      upgrade.textContent = "Buy credits ($10 / $29)";
+      statusBar.append(upgrade);
+    }
 
     if (v.checksumSha256) show("pre", "SHA-256 " + v.checksumSha256);
   } catch (e) {
@@ -459,12 +467,49 @@ $("#import-form").onsubmit = async (event) => {
 };
 $("#verify").onclick = () => run("verify");
 $("#compile").onclick = () => run("compile");
-async function copy(value) {
+async function copy(value, button) {
   try {
     await navigator.clipboard.writeText(value);
     $("#feedback").textContent = "Copied to clipboard.";
+    if (button) {
+      const original = button.dataset?.label || button.textContent;
+      if (button.dataset) button.dataset.label = original;
+      button.textContent = "Copied";
+      setTimeout(() => {
+        if (button.textContent === "Copied") button.textContent = original;
+      }, 1800);
+    }
   } catch {
     $("#feedback").textContent = "Clipboard access unavailable.";
+  }
+}
+function updateConnectSnippets() {
+  const withKey = Boolean($("#include-key")?.checked);
+  const cursorSnippet = $("#cursor-snippet");
+  if (cursorSnippet) {
+    const server = withKey
+      ? {
+          url: "https://clearsheet.pistacks.com/mcp",
+          headers: { Authorization: "Bearer " + key },
+        }
+      : { url: "https://clearsheet.pistacks.com/mcp" };
+    cursorSnippet.textContent = JSON.stringify(
+      { mcpServers: { clearsheet: server } },
+      null,
+      2,
+    );
+  }
+  const claudeCodeSnippet = $("#claude-code-snippet");
+  if (claudeCodeSnippet) {
+    claudeCodeSnippet.textContent = withKey
+      ? `claude mcp add --transport http clearsheet https://clearsheet.pistacks.com/mcp --header "Authorization: Bearer ${key}"`
+      : "claude mcp add --transport http clearsheet https://clearsheet.pistacks.com/mcp";
+  }
+  const restSnippet = $("#rest-snippet");
+  if (restSnippet) {
+    restSnippet.textContent = withKey
+      ? `curl -fsS https://clearsheet.pistacks.com/sample.json | curl -sS -X POST https://clearsheet.pistacks.com/api/v1/compile \\\n  -H 'Content-Type: application/json' \\\n  -H 'Authorization: Bearer ${key}' \\\n  --data-binary @-`
+      : "curl -fsS https://clearsheet.pistacks.com/sample.json | curl -sS -X POST https://clearsheet.pistacks.com/api/v1/compile \\\n  -H 'Content-Type: application/json' \\\n  --data-binary @-";
   }
 }
 function wireTabs(tabs) {
@@ -502,9 +547,13 @@ wireTabs([$("#preview-tab"), $("#json-tab")]);
 wireTabs(Array.from(document.querySelectorAll('#connect [role="tab"]')));
 document.querySelectorAll("[data-copy]").forEach((button) => {
   button.onclick = () =>
-    copy(button.parentElement.querySelector("pre").textContent);
+    copy(button.parentElement.querySelector("pre").textContent, button);
 });
-$("#key").onclick = () => copy(key);
+if ($("#include-key")) {
+  $("#include-key").onchange = updateConnectSnippets;
+  if ($("#include-key").checked) updateConnectSnippets();
+}
+$("#key").onclick = () => copy(key, $("#key"));
 $("#switch").onclick = () => {
   const form = $("#workspace-form");
   form.hidden = !form.hidden;

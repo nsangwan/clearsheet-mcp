@@ -358,6 +358,32 @@ form {
   border: 1px solid var(--line);
   padding: 20px;
   border-radius: 8px;
+  gap: 12px;
+}
+.pack-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.pack-note {
+  font-size: 12px;
+  font-weight: 400;
+  color: #565952;
+}
+.include-key {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 14px;
+  color: #505356;
+  margin-bottom: 14px;
+  cursor: pointer;
+}
+#include-key {
+  flex: none;
+  margin: 0;
+  accent-color: var(--ink);
+  cursor: pointer;
 }
 form input {
   flex: 1;
@@ -494,10 +520,39 @@ form input {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px 10px;
-  margin-top: 8px;
+  gap: 8px 10px;
+  margin-top: 10px;
   font-size: 13px;
   font-weight: 600;
+}
+.run-links a {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #faf9f5;
+  text-decoration: none;
+}
+.run-links a:hover {
+  background: #fff6bf;
+  color: var(--ink);
+  text-decoration: none;
+}
+.run-links .pack-note {
+  display: none;
+}
+.status-upgrade {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  margin-left: auto;
+}
+.status-upgrade:hover {
+  color: #775600;
 }
 .bar [role="tablist"] {
   background: #e6e5de;

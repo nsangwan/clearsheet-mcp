@@ -652,6 +652,7 @@ it("offers a hero sample link and a runnable anonymous compile alongside client 
   for (const text of [
     "Cursor",
     ".cursor/mcp.json",
+    "Claude Code",
     "Claude Desktop",
     "Settings → Connectors → Add custom connector",
     "OpenClaw",
@@ -659,14 +660,17 @@ it("offers a hero sample link and a runnable anonymous compile alongside client 
   ])
     expect(setup).toContain(text);
   const snippets = Array.from(
-    setup.matchAll(/<pre>([^<]+)<\/pre>/g),
+    setup.matchAll(/<pre(?:\s+[^>]*)?>([^<]+)<\/pre>/g),
     (m) => m[1],
   );
-  expect(JSON.parse(snippets[1]).mcpServers.clearsheet.url).toBe(
+  expect(JSON.parse(snippets[0]).mcpServers.clearsheet.url).toBe(
     "https://clearsheet.pistacks.com/mcp",
   );
+  expect(snippets[1].trim()).toBe(
+    "claude mcp add --transport http clearsheet https://clearsheet.pistacks.com/mcp",
+  );
   expect(snippets[2]).toBe("https://clearsheet.pistacks.com/mcp");
-  const [command, content, data] = snippets[0].split(/\\\n\s*/);
+  const [command, content, data] = snippets[3].split(/\\\n\s*/);
   expect(command.trim()).toBe(
     "curl -fsS https://clearsheet.pistacks.com/sample.json | curl -sS -X POST https://clearsheet.pistacks.com/api/v1/compile",
   );
@@ -970,4 +974,53 @@ it("excludes broken samples and logs only real formula and assertion codes", asy
     events.filter((e) => e.kind === "friction").map((e) => e.rule),
   ).toEqual(["/api/v1/chart::#DIV/0!", "/mcp::assertion"]);
   expect(JSON.stringify(events)).not.toContain("Private");
+});
+
+it("normalizes common LLM MCP sheet shapes and returns actionable hints when empty", async () => {
+  const cases = [
+    // JSON-stringified sheets array
+    {
+      sheets: JSON.stringify([{ name: "Data", rows: [[5, "=A1*3"]] }]),
+    },
+    // Single sheet object passed directly as sheets
+    {
+      sheets: { name: "Data", rows: [[5, "=A1*3"]] },
+    },
+    // Named sheet map { SheetName: rows }
+    {
+      sheets: { Data: [[5, "=A1*3"]] },
+    },
+    // Top-level single sheet without sheets wrapper
+    {
+      name: "Data",
+      rows: [[5, "=A1*3"]],
+    },
+    // worksheets alias + values (Google Sheets convention)
+    {
+      worksheets: [{ name: "Data", values: [[5, "=A1*3"]] }],
+    },
+    // headers + rows split
+    {
+      sheets: [{ name: "Data", headers: ["Qty", "Total"], rows: [[5, "=A2*3"]] }],
+    },
+    // JSON-stringified rows inside sheet
+    {
+      sheets: [{ name: "Data", rows: JSON.stringify([[5, "=A1*3"]]) }],
+    },
+  ];
+  for (const args of cases) {
+    const r = await request("/mcp", toolCall("verify_spreadsheet_formulas", args));
+    expect(r.error).toBeUndefined();
+    const body = JSON.parse(r.result.content[0].text);
+    expect(body.ok).toBe(true);
+    expect(Object.values(body.values)).toContain(15);
+  }
+  // Empty sheet without rows or cells returns actionable custom message + example
+  const bad = await request(
+    "/mcp",
+    toolCall("compile_verified_xlsx", { sheets: [{ name: "Empty" }] }),
+  );
+  expect(bad.error.code).toBe(-32602);
+  expect(bad.error.message).toContain("Sheet must include 'rows'");
+  expect(bad.error.message).toContain('Example: {"sheets":');
 });

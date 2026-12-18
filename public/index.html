@@ -223,8 +223,9 @@ Verify a workbook to see its values.</pre>
         <h2>Credit packs</h2>
         <div>
           <p>
-            Buy credits through Polar and redeem your license below. Purchased
-            credits never expire.
+            Pay once on Polar to receive a license key (<code>CS5H-…</code> or
+            <code>CS2K-…</code>), then redeem it below. Credits never expire and
+            work in both this workbench and your MCP client.
           </p>
           <div class="packs">
             <a
@@ -234,7 +235,12 @@ Verify a workbook to see its values.</pre>
               data-ops-context="credits:cs5h"
               target="_blank"
               rel="noopener noreferrer"
-              >500 credits <strong>$10 ↗</strong></a
+              ><span class="pack-meta"
+                ><span>500 credits</span
+                ><small class="pack-note"
+                  >$0.02 / workbook · Never expires</small
+                ></span
+              ><strong>$10 ↗</strong></a
             ><a
               href="https://buy.polar.sh/polar_cl_ebjKwyJwdeOWCcf34TpxpDx8QL5cjC9p0Hezs2kQp1J"
               data-ops-upgrade
@@ -242,7 +248,12 @@ Verify a workbook to see its values.</pre>
               data-ops-context="credits:cs2k"
               target="_blank"
               rel="noopener noreferrer"
-              >2,000 credits <strong>$29 ↗</strong></a
+              ><span class="pack-meta"
+                ><span>2,000 credits</span
+                ><small class="pack-note"
+                  >$0.0145 / workbook · For MCP &amp; batch runs</small
+                ></span
+              ><strong>$29 ↗</strong></a
             >
           </div>
           <p>
@@ -265,23 +276,31 @@ Verify a workbook to see its values.</pre>
       <section class="lower" id="connect">
         <h2>MCP and API setup</h2>
         <div>
+          <p>
+            Connect any MCP client to <code>https://clearsheet.pistacks.com/mcp</code>
+            — includes 100 free compiles, with formula verification always free.
+          </p>
+          <label class="include-key"
+            ><input id="include-key" type="checkbox" /> Include my workspace key
+            in the snippets below (keeps your credits private)</label
+          >
           <div role="tablist" aria-label="Setup instructions">
             <button
               role="tab"
-              id="rest-tab"
+              id="cursor-tab"
               aria-selected="true"
-              aria-controls="rest"
+              aria-controls="cursor"
             >
-              REST API (curl)
+              Cursor
             </button>
             <button
               role="tab"
-              id="cursor-tab"
+              id="claude-code-tab"
               aria-selected="false"
-              aria-controls="cursor"
+              aria-controls="claude-code"
               tabindex="-1"
             >
-              Cursor
+              Claude Code
             </button>
             <button
               role="tab"
@@ -291,6 +310,15 @@ Verify a workbook to see its values.</pre>
               tabindex="-1"
             >
               Claude Desktop
+            </button>
+            <button
+              role="tab"
+              id="rest-tab"
+              aria-selected="false"
+              aria-controls="rest"
+              tabindex="-1"
+            >
+              REST API (curl)
             </button>
             <button
               role="tab"
@@ -304,38 +332,16 @@ Verify a workbook to see its values.</pre>
           </div>
           <div
             role="tabpanel"
-            id="rest"
-            aria-labelledby="rest-tab"
-            tabindex="0"
-          >
-            <p>
-              Compile the unmodified Revenue sample for 0 credits. The response
-              includes the Excel file as base64.
-            </p>
-            <pre>
-curl -fsS https://clearsheet.pistacks.com/sample.json | curl -sS -X POST https://clearsheet.pistacks.com/api/v1/compile \
-  -H 'Content-Type: application/json' \
-  --data-binary @-</pre>
-            <button data-copy>Copy curl</button>
-            <p>
-              Successful compiles of edited samples or your own data cost 1
-              credit. Use
-              <code>/api/v1/verify</code> to check formulas for free.
-            </p>
-          </div>
-          <div
-            role="tabpanel"
             id="cursor"
             aria-labelledby="cursor-tab"
             tabindex="0"
-            hidden
           >
             <p>
               Merge this into <code>.cursor/mcp.json</code> in your project.
-              Enable ClearSheet in Cursor and ask the agent to verify a
-              workbook.
+              Enable ClearSheet in Cursor and ask the agent to compile or verify
+              a workbook.
             </p>
-            <pre>
+            <pre id="cursor-snippet">
 {
   "mcpServers": {
     "clearsheet": {
@@ -344,6 +350,21 @@ curl -fsS https://clearsheet.pistacks.com/sample.json | curl -sS -X POST https:/
   }
 }</pre>
             <button data-copy>Copy Cursor config</button>
+          </div>
+          <div
+            role="tabpanel"
+            id="claude-code"
+            aria-labelledby="claude-code-tab"
+            tabindex="0"
+            hidden
+          >
+            <p>
+              Run this in your terminal to register ClearSheet as a remote HTTP
+              MCP server in Claude Code.
+            </p>
+            <pre id="claude-code-snippet">
+claude mcp add --transport http clearsheet https://clearsheet.pistacks.com/mcp</pre>
+            <button data-copy>Copy Claude Code command</button>
           </div>
           <div
             role="tabpanel"
@@ -356,8 +377,8 @@ curl -fsS https://clearsheet.pistacks.com/sample.json | curl -sS -X POST https:/
               <li>Open Settings → Connectors → Add custom connector.</li>
               <li>Name it ClearSheet, paste the URL below and click Add.</li>
               <li>
-                Enable ClearSheet in the chat and ask Claude to verify a
-                workbook.
+                Enable ClearSheet in the chat and ask Claude to verify or
+                compile a workbook.
               </li>
             </ol>
             <pre>https://clearsheet.pistacks.com/mcp</pre>
@@ -365,6 +386,28 @@ curl -fsS https://clearsheet.pistacks.com/sample.json | curl -sS -X POST https:/
             <p>
               For a local stdio-only setup, use an MCP bridge such as
               <code>mcp-remote</code> with this URL.
+            </p>
+          </div>
+          <div
+            role="tabpanel"
+            id="rest"
+            aria-labelledby="rest-tab"
+            tabindex="0"
+            hidden
+          >
+            <p>
+              Compile the unmodified Revenue sample for 0 credits. The response
+              includes the Excel file as base64.
+            </p>
+            <pre id="rest-snippet">
+curl -fsS https://clearsheet.pistacks.com/sample.json | curl -sS -X POST https://clearsheet.pistacks.com/api/v1/compile \
+  -H 'Content-Type: application/json' \
+  --data-binary @-</pre>
+            <button data-copy>Copy curl</button>
+            <p>
+              Successful compiles of edited samples or your own data cost 1
+              credit. Use
+              <code>/api/v1/verify</code> to check formulas for free.
             </p>
           </div>
           <div

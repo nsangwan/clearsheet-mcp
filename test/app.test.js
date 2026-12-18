@@ -471,3 +471,35 @@ it("recovers from a CSV compile 402 without retrying a paid action after redempt
   ]);
   expect($("#status").children[0].textContent).toContain("500 remaining");
 });
+
+it("adds a credit pack link next to the workbook download and toggles workspace key in MCP snippets", async () => {
+  vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:workbook");
+  const { $ } = await openApp(
+    () => Response.json(sample),
+    () =>
+      Response.json({
+        ok: true,
+        isSample: false,
+        creditsCharged: 1,
+        creditsRemaining: 99,
+        xlsxBase64: "UEs=",
+        verification: { formulaCount: 1, errors: [], assertions: [] },
+      }),
+  );
+  await $("#compile").onclick();
+  expect($("#status").children[0].download).toBe("Workbook.xlsx");
+  expect($("#status").children[1].href).toBe("#credits");
+  expect($("#status").children[1].textContent).toContain("$10 / $29");
+
+  $("#include-key").checked = true;
+  $("#include-key").onchange();
+  expect($("#cursor-snippet").textContent).toContain("Authorization");
+  expect($("#claude-code-snippet").textContent).toContain("--header");
+  expect($("#rest-snippet").textContent).toContain("Authorization: Bearer");
+
+  $("#include-key").checked = false;
+  $("#include-key").onchange();
+  expect($("#cursor-snippet").textContent).not.toContain("Authorization");
+  expect($("#claude-code-snippet").textContent).not.toContain("--header");
+  expect($("#rest-snippet").textContent).not.toContain("Authorization");
+});

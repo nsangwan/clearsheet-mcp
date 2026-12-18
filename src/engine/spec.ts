@@ -29,7 +29,10 @@ const cell = z
           .describe("Excel display format"),
         bold: z.boolean().optional().describe("Apply bold type"),
       })
-      .refine((c) => (c.value !== undefined) !== (c.formula !== undefined)),
+      .refine(
+        (c) => (c.value !== undefined) !== (c.formula !== undefined),
+        "Cell object must set either 'value' or 'formula', not both",
+      ),
   ])
   .describe("Literal, =formula string, or formatted cell");
 const sheet = z
@@ -61,7 +64,10 @@ const sheet = z
       .optional()
       .describe("Enable filter across the populated rectangle"),
   })
-  .refine((s) => !!s.cells || !!s.rows)
+  .refine(
+    (s) => !!s.cells || !!s.rows,
+    "Sheet must include 'rows' (2D array) or 'cells' (A1 address map)",
+  )
   .describe("Worksheet with rows or sparse cells");
 const label = str.max(80);
 export const chart = z

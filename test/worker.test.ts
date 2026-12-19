@@ -1669,4 +1669,33 @@ it("returns actionable -32602 repairHint, minimalValidExample, and Polar upgrade
     expect(retry.error).toBeUndefined();
     expect(JSON.parse(retry.result.content[0].text).ok).toBe(true);
   }
+
+  // Row-objects with a 'name' property under top-level 'data' must remain a single sheet, not unwrap as sheets[]
+  const dataRowObjects = await request(
+    "/mcp",
+    toolCall("verify_spreadsheet_formulas", {
+      data: [
+        { name: "Tea", amount: 10 },
+        { name: "Coffee", amount: 20 },
+      ],
+    }),
+  );
+  expect(dataRowObjects.error).toBeUndefined();
+  const dataBody = JSON.parse(dataRowObjects.result.content[0].text);
+  expect(dataBody.ok).toBe(true);
+  expect(dataBody.values["Sheet1!A1"]).toBe("name");
+  expect(dataBody.values["Sheet1!B2"]).toBe(10);
+  expect(dataBody.values["Sheet1!B3"]).toBe(20);
+
+  // Post-validation runtime InputError (e.g. duplicate sheet name) must not emit sheets-shape repairHint
+  const dupSheet = { name: "Dup", rows: [[1]] };
+  const runtimeErr = await request(
+    "/mcp",
+    toolCall("verify_spreadsheet_formulas", { sheets: [dupSheet, dupSheet] }),
+  );
+  expect(runtimeErr.error?.code).toBe(-32602);
+  expect(runtimeErr.error?.data?.repairHint).not.toContain(
+    "Pass 'sheets' as a non-empty array",
+  );
+  expect(runtimeErr.error?.data?.repairHint).toContain("workbook input error");
 });

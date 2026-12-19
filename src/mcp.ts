@@ -481,7 +481,12 @@ function unwrapNestedWorkbook(
         : book;
     }
     const nested = tryParseJson(curr[keys[0]]);
-    if (action !== "chart" && isSheetArray(nested)) {
+    if (
+      action !== "chart" &&
+      Array.isArray(nested) &&
+      nested.length > 0 &&
+      nested.every((item) => isSheetLike(tryParseJson(item)))
+    ) {
       return { sheets: nested };
     }
     if (!plain(nested)) return book;
@@ -649,9 +654,12 @@ export async function rpc(
     if (action === "compile" || action === "verify") {
       const sheetsInvalid =
         !issuePath || issuePath.length === 0 || issuePath[0] === "sheets";
-      const repairHint = sheetsInvalid
-        ? "Pass 'sheets' as a non-empty array of sheet objects, each with 'name' and either 'rows' (2D array) or 'cells' (A1 map). Accepted aliases: worksheets, tabs, tables, sheet; wrappers: workbook, spec, input, data, payload."
-        : "Check tool arguments against the workbook schema.";
+      const repairHint =
+        issuePath?.[0] === "runtime"
+          ? "Fix the workbook input error reported in the message and retry."
+          : sheetsInvalid
+            ? "Pass 'sheets' as a non-empty array of sheet objects, each with 'name' and either 'rows' (2D array) or 'cells' (A1 map). Accepted aliases: worksheets, tabs, tables, sheet; wrappers: workbook, spec, input, data, payload."
+            : "Check tool arguments against the workbook schema.";
       return {
         hint: " Example: " + workbookExample + upgradeSummary,
         data: {
@@ -663,9 +671,12 @@ export async function rpc(
     }
     if (action === "chart") {
       const sheetsInvalid = issuePath?.[0] === "sheets";
-      const repairHint = sheetsInvalid
-        ? "Pass 'sheets' as a non-empty array of sheet objects with 'name' and 'rows' or 'cells', alongside 'chart'."
-        : "Pass 'chart' with 'type' ('bar' | 'line' | 'stacked_bar' | 'kpi_cards') and either 'labels'+'series' or 'range'+'sheets'.";
+      const repairHint =
+        issuePath?.[0] === "runtime"
+          ? "Fix the chart or workbook input error reported in the message and retry."
+          : sheetsInvalid
+            ? "Pass 'sheets' as a non-empty array of sheet objects with 'name' and 'rows' or 'cells', alongside 'chart'."
+            : "Pass 'chart' with 'type' ('bar' | 'line' | 'stacked_bar' | 'kpi_cards') and either 'labels'+'series' or 'range'+'sheets'.";
       return {
         hint:
           " Example: " + chartExample + (sheetsInvalid ? upgradeSummary : ""),
@@ -678,6 +689,7 @@ export async function rpc(
     }
     return { hint: "", data: undefined };
   };
+  let validated = false;
   try {
     const input = normalizeWorkbookInput(params.arguments ?? {}, action);
     const parsed = tool[3].safeParse(input);
@@ -691,6 +703,7 @@ export async function rpc(
         data,
       );
     }
+    validated = true;
     const result = await run(action, input);
     return send({
       content: [{ type: "text", text: JSON.stringify(result) }],
@@ -699,7 +712,9 @@ export async function rpc(
   } catch (e) {
     const message = badInput(e);
     onFriction?.("input_error", inputRule(e));
-    const { hint, data } = buildErrorDetails();
+    const { hint, data } = buildErrorDetails(
+      validated ? ["runtime"] : undefined,
+    );
     return error(-32602, message + hint, data);
   }
 }

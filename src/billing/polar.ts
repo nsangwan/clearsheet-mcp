@@ -1,9 +1,33 @@
 import { hash } from "../engine/xlsxWriter";
 export const organization_id = "2ac2e0b7-0186-4cc8-bf1c-108d1e3171ab";
 export const packs = {
-  CS5H: { product: "9754b421-514b-4df6-994a-d9979dfd6e50", credits: 500 },
-  CS2K: { product: "b761fa12-2962-41a9-9201-cb07cb979116", credits: 2000 },
-};
+  CS5H: {
+    product: "9754b421-514b-4df6-994a-d9979dfd6e50",
+    credits: 500,
+    priceUsd: 10,
+    checkoutUrl:
+      "https://buy.polar.sh/polar_cl_nQPtlPd2Yfnh5jXgud3w40IdkbroAqFWbrcL22pDYzD",
+  },
+  CS2K: {
+    product: "b761fa12-2962-41a9-9201-cb07cb979116",
+    credits: 2000,
+    priceUsd: 29,
+    checkoutUrl:
+      "https://buy.polar.sh/polar_cl_ebjKwyJwdeOWCcf34TpxpDx8QL5cjC9p0Hezs2kQp1J",
+  },
+} as const;
+
+export const publicPacks = (
+  Object.entries(packs) as [
+    keyof typeof packs,
+    (typeof packs)[keyof typeof packs],
+  ][]
+).map(([id, p]) => ({
+  id,
+  credits: p.credits,
+  priceUsd: p.priceUsd,
+  checkoutUrl: p.checkoutUrl,
+}));
 declare global {
   interface Env {
     POLAR_WEBHOOK_SECRET?: string;

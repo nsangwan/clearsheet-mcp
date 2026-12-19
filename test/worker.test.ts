@@ -464,6 +464,9 @@ it("serves discovery routes and accepts notifications without response bodies", 
     "/sitemap.xml",
     "/server.json",
     "/.well-known/mcp.json",
+    "/.well-known/mcp/server-card.json",
+    "/llms.txt",
+    "/api/v1/config",
   ])
     expect((await exports.default.fetch(origin + path)).status, path).toBe(200);
   const r = await exports.default.fetch(origin + "/mcp", {
@@ -563,10 +566,30 @@ it("returns 402 without artifacts at exhaustion and allows free verification", a
     key,
     headers,
   );
-  expect(JSON.parse(mcp.result.content[0].text)).toMatchObject({
+  const mcpBody = JSON.parse(mcp.result.content[0].text);
+  expect(mcpBody).toMatchObject({
     error: "OUT_OF_CREDITS",
     creditsCharged: 0,
+    upgrade: {
+      webUrl: "https://clearsheet.pistacks.com/#credits",
+      redeemEndpoint: "https://clearsheet.pistacks.com/api/v1/credits/redeem",
+      packs: [
+        {
+          id: "CS5H",
+          credits: 500,
+          priceUsd: 10,
+          checkoutUrl: packs.CS5H.checkoutUrl,
+        },
+        {
+          id: "CS2K",
+          credits: 2000,
+          priceUsd: 29,
+          checkoutUrl: packs.CS2K.checkoutUrl,
+        },
+      ],
+    },
   });
+  expect(mcpBody.message).toContain("/api/v1/credits/redeem");
   expect(
     spy.mock.calls.map(([, init]) => {
       const event = JSON.parse(String(init?.body));
@@ -583,7 +606,15 @@ it("returns 402 without artifacts at exhaustion and allows free verification", a
     status: 402,
     creditsCharged: 0,
     creditsRemaining: 0,
+    upgrade: {
+      webUrl: "https://clearsheet.pistacks.com/#credits",
+      redeemEndpoint: "https://clearsheet.pistacks.com/api/v1/credits/redeem",
+    },
   });
+  expect(r.upgrade.packs.map((p: { checkoutUrl: string }) => p.checkoutUrl)).toEqual([
+    packs.CS5H.checkoutUrl,
+    packs.CS2K.checkoutUrl,
+  ]);
   expect(r.xlsxBase64).toBeUndefined();
   expect(await post("verify", sample, key)).toMatchObject({
     ok: true,
@@ -1244,4 +1275,97 @@ it("coerces additional real-world LLM MCP shapes without weakening strict valida
       'Example: {"chart":',
     );
   }
+});
+
+it("serves machine-readable server card, llms.txt, and /api/v1/config with live checkout packs", async () => {
+  const cardRes = await exports.default.fetch(
+    origin + "/.well-known/mcp/server-card.json",
+  );
+  expect(cardRes.status).toBe(200);
+  const card = await cardRes.json<{
+    serverInfo: { name: string; version: string };
+    transport: { type: string; endpoint: string };
+    tools: { name: string }[];
+  }>();
+  expect(card.serverInfo.name).toBe("io.github.nsangwan/clearsheet-mcp");
+  expect(card.transport).toEqual({
+    type: "streamable-http",
+    endpoint: "https://clearsheet.pistacks.com/mcp",
+  });
+  expect(card.tools.map((t) => t.name)).toContain("compile_verified_xlsx");
+
+  const configRes = await exports.default.fetch(origin + "/api/v1/config");
+  expect(configRes.status).toBe(200);
+  const cfg = await configRes.json<{
+    ok: boolean;
+    mcpEndpoint: string;
+    discovery: Record<string, string>;
+    pricing: { freeCredits: number; packs: { id: string; checkoutUrl: string }[] };
+  }>();
+  expect(cfg.ok).toBe(true);
+  expect(cfg.mcpEndpoint).toBe("https://clearsheet.pistacks.com/mcp");
+  expect(cfg.discovery.serverCard).toBe(
+    "https://clearsheet.pistacks.com/.well-known/mcp/server-card.json",
+  );
+  expect(cfg.discovery.llmsTxt).toBe("https://clearsheet.pistacks.com/llms.txt");
+  expect(cfg.pricing.freeCredits).toBe(100);
+  expect(cfg.pricing.packs.map((p) => p.checkoutUrl)).toEqual([
+    packs.CS5H.checkoutUrl,
+    packs.CS2K.checkoutUrl,
+  ]);
+
+  const llmsRes = await exports.default.fetch(origin + "/llms.txt");
+  expect(llmsRes.status).toBe(200);
+  expect(llmsRes.headers.get("content-type")).toContain("text/plain");
+  const llms = await llmsRes.text();
+  expect(llms).toContain("https://clearsheet.pistacks.com/mcp");
+  expect(llms).toContain(packs.CS5H.checkoutUrl);
+  expect(llms).toContain(packs.CS2K.checkoutUrl);
+  expect(llms).toContain("/api/v1/credits/redeem");
+});
+
+it("accepts signed Polar order.paid webhook when product id is nested under data.product.id", async () => {
+  const secret = "nested-product-test",
+    timestamp = String(Math.floor(Date.now() / 1000)),
+    id = crypto.randomUUID();
+  const body = JSON.stringify({
+    type: "order.paid",
+    data: { id, organization_id, product: { id: packs.CS2K.product } },
+  });
+  const enc = new TextEncoder();
+  const key = await crypto.subtle.importKey(
+    "raw",
+    enc.encode(secret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
+  const mac = await crypto.subtle.sign(
+    "HMAC",
+    key,
+    enc.encode(id + "." + timestamp + "." + body),
+  );
+  const spy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response());
+  const ctx = createExecutionContext();
+  const res = await worker.fetch(
+    new Request(origin + "/api/webhooks/polar", {
+      method: "POST",
+      body,
+      headers: {
+        "webhook-id": id,
+        "webhook-timestamp": timestamp,
+        "webhook-signature":
+          "v1," + btoa(String.fromCharCode(...new Uint8Array(mac))),
+        "x-ops-telemetry-test": "1",
+      },
+    }),
+    Object.assign(Object.create(env), { POLAR_WEBHOOK_SECRET: secret }),
+    ctx,
+  );
+  await waitOnExecutionContext(ctx);
+  expect(res.status).toBe(200);
+  expect(spy).toHaveBeenCalledTimes(1);
+  expect(JSON.parse(String(spy.mock.calls[0][1]?.body)).stage).toBe(
+    "checkout_paid",
+  );
 });

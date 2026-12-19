@@ -1,5 +1,5 @@
 export { BillingLedgerDO } from "./billing/ledger-do";
-import { validate, packs, organization_id } from "./billing/polar";
+import { validate, packs, publicPacks, organization_id } from "./billing/polar";
 import { verifyWebhookHmac } from "./billing/webhooks";
 import { emitOps, OPS_APP, type OpsEventPayload } from "./opsTelemetry";
 import { verify } from "./engine/evaluator";
@@ -10,6 +10,7 @@ import {
   rpc,
   supported,
   manifest,
+  serverCard,
   badInput,
   inputRule,
   normalizeWorkbookInput,
@@ -34,6 +35,73 @@ const formulaCodes = new Set([
 ]);
 const samples = [revenue, close, broken];
 const root = server.websiteUrl;
+const mcpEndpoint = server.remotes[0].url;
+const upgradeGuide = {
+  webUrl: root + "/#credits",
+  redeemEndpoint: root + "/api/v1/credits/redeem",
+  packs: publicPacks,
+};
+const publicConfig = {
+  ok: true,
+  app: OPS_APP,
+  version: server.version,
+  websiteUrl: root,
+  mcpEndpoint,
+  discovery: {
+    mcpManifest: root + "/.well-known/mcp.json",
+    serverCard: root + "/.well-known/mcp/server-card.json",
+    serverJson: root + "/server.json",
+    llmsTxt: root + "/llms.txt",
+  },
+  endpoints: {
+    verify: root + "/api/v1/verify",
+    compile: root + "/api/v1/compile",
+    chart: root + "/api/v1/chart",
+    balance: root + "/api/v1/credits/balance",
+    redeem: root + "/api/v1/credits/redeem",
+  },
+  pricing: {
+    freeCredits: 100,
+    compileCostCredits: 1,
+    verifyCostCredits: 0,
+    chartCostCredits: 0,
+    sampleCompileCostCredits: 0,
+    packs: publicPacks,
+  },
+};
+const llmsTxt = [
+  "# ClearSheet",
+  "",
+  "> " + server.description,
+  "",
+  "## MCP Server",
+  "- Endpoint (Streamable HTTP): " + mcpEndpoint,
+  "- Manifest: " + root + "/.well-known/mcp.json",
+  "- Server Card: " + root + "/.well-known/mcp/server-card.json",
+  "- Registry Metadata: " + root + "/server.json",
+  "",
+  "## REST API",
+  "- Config & Pricing: GET " + root + "/api/v1/config",
+  "- Verify formulas (free): POST " + root + "/api/v1/verify",
+  "- Compile cached .xlsx (1 credit; unmodified samples free): POST " +
+    root +
+    "/api/v1/compile",
+  "- Render SVG chart (free): POST " + root + "/api/v1/chart",
+  "- Check credit balance: GET " + root + "/api/v1/credits/balance",
+  "- Redeem Polar license key: POST " + root + "/api/v1/credits/redeem",
+  "",
+  "## Pricing & Credits",
+  "- Free tier: 100 free compile credits (no card required); formula verification, SVG charts, and built-in samples are always free.",
+  ...publicPacks.map(
+    (p) =>
+      `- ${p.id}: ${p.credits} credits for $${p.priceUsd} — ${p.checkoutUrl}`,
+  ),
+  "- Redeem license keys via POST " +
+    root +
+    "/api/v1/credits/redeem with Authorization: Bearer <workspace-key> or at " +
+    root +
+    "/#credits.",
+].join("\n");
 const json = (data: unknown, status = 200) =>
   Response.json(data, { status, headers: { "Cache-Control": "no-store" } });
 const failure = (error: string, status = 400) =>
@@ -137,6 +205,13 @@ const worker = {
           return json({ ok: true, version: server.version });
         if (path === "/server.json") return json(server);
         if (path === "/.well-known/mcp.json") return json(manifest);
+        if (path === "/.well-known/mcp/server-card.json")
+          return json(serverCard);
+        if (path === "/api/v1/config") return json(publicConfig);
+        if (path === "/llms.txt")
+          return new Response(llmsTxt, {
+            headers: { "content-type": "text/plain; charset=utf-8" },
+          });
         if (path === "/robots.txt")
           return new Response(
             "User-agent: *\nAllow: /\nSitemap: " + root + "/sitemap.xml",
@@ -173,10 +248,11 @@ const worker = {
         )
           return failure("Invalid signature", 401);
         const { type, data } = JSON.parse(rawBody);
+        const productId = data?.product_id ?? data?.product?.id;
         if (
           type === "order.paid" &&
           data?.id &&
-          Object.values(packs).some((p) => p.product === data.product_id) &&
+          Object.values(packs).some((p) => p.product === productId) &&
           (!data.organization_id || data.organization_id === organization_id) &&
           (await ledger.recordOrder(data.id))
         )
@@ -335,6 +411,13 @@ const worker = {
           return {
             ok: false,
             error: "OUT_OF_CREDITS",
+            message:
+              "Out of credits. Purchase a Polar credit pack (500 credits for $10 or 2,000 credits for $29) to receive a CS5H- or CS2K- license key, then redeem it at POST " +
+              upgradeGuide.redeemEndpoint +
+              " with Authorization: Bearer <workspace-key> or at " +
+              upgradeGuide.webUrl +
+              ".",
+            upgrade: upgradeGuide,
             verification,
             ...billing(0, 0),
           };

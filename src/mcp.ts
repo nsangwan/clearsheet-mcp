@@ -76,6 +76,22 @@ export const tools = definitions.map(([name, action, description, schema]) => {
   };
 });
 export const manifest = { ...server, tools };
+export const serverCard = {
+  serverInfo: {
+    name: server.name,
+    title: server.title,
+    version: server.version,
+    description: server.description,
+    websiteUrl: server.websiteUrl,
+    icons: server.icons,
+  },
+  transport: {
+    type: server.remotes[0].type,
+    endpoint: server.remotes[0].url,
+  },
+  capabilities: { tools: {} },
+  tools,
+};
 export function badInput(e: unknown) {
   if (e instanceof z.ZodError)
     return e.issues

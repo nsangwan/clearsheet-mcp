@@ -92,6 +92,22 @@ export const serverCard = {
   capabilities: { tools: {} },
   tools,
 };
+function extractCustomMessage(issue: z.core.$ZodIssue): string | null {
+  if (issue.code === "custom") return issue.message;
+  if (issue.code === "invalid_union" && Array.isArray(issue.errors)) {
+    for (const branch of issue.errors) {
+      for (const nested of branch) {
+        if (nested.code === "custom") return nested.message;
+      }
+    }
+  }
+  return null;
+}
+
+function frictionDetail(issue: z.core.$ZodIssue): string {
+  return extractCustomMessage(issue) ?? issue.code;
+}
+
 export function badInput(e: unknown) {
   if (e instanceof z.ZodError)
     return e.issues
@@ -99,7 +115,7 @@ export function badInput(e: unknown) {
       .map(
         (i) =>
           (i.path.length ? i.path.join(".") + " " : "") +
-          i.message.slice(0, 200),
+          (extractCustomMessage(i) ?? i.message).slice(0, 200),
       )
       .join(", ");
   if (e instanceof Fault || e instanceof InputError) return e.message;
@@ -112,10 +128,16 @@ function plain(value: unknown): value is Record<string, unknown> {
   return proto === Object.prototype || proto === null;
 }
 
+const cellAddrRe = /^[a-zA-Z]{1,3}[1-9]\d{0,6}$/;
+
 function tryParseJson(value: unknown): unknown {
   if (typeof value !== "string") return value;
   const trimmed = value.trim();
-  if (!trimmed.startsWith("{") && !trimmed.startsWith("[")) return value;
+  if (
+    trimmed.length > 512_000 ||
+    (!trimmed.startsWith("{") && !trimmed.startsWith("["))
+  )
+    return value;
   try {
     return JSON.parse(trimmed);
   } catch {
@@ -133,6 +155,12 @@ function parsePlain(value: unknown): Record<string, unknown> | null {
   return plain(parsed) ? parsed : null;
 }
 
+function isCellMap(value: unknown): value is Record<string, unknown> {
+  if (!plain(value)) return false;
+  const keys = Object.keys(value);
+  return keys.length > 0 && keys.every((k) => cellAddrRe.test(k));
+}
+
 function isSheetLike(value: unknown): value is Record<string, unknown> {
   if (!plain(value)) return false;
   const parsedCells = tryParseJson(value.cells);
@@ -144,7 +172,8 @@ function isSheetLike(value: unknown): value is Record<string, unknown> {
     plain(parsedCells) ||
     Array.isArray(parsedCells) ||
     parseArray(value.headers) !== null ||
-    parseArray(value.columns) !== null
+    parseArray(value.columns) !== null ||
+    parseArray(value.fields) !== null
   );
 }
 
@@ -212,14 +241,15 @@ function normalizeSheet(raw: unknown): unknown {
   if (!plain(sheet)) return sheet;
   let next: Record<string, unknown> = sheet;
   if (next.name === undefined) {
-    const hasSheetName = typeof next.sheetName === "string";
-    const hasTitle = typeof next.title === "string";
-    if (hasSheetName && !hasTitle) {
-      const { sheetName, ...rest } = next;
-      next = { ...rest, name: sheetName };
-    } else if (hasTitle && !hasSheetName) {
-      const { title, ...rest } = next;
-      next = { ...rest, name: title };
+    const nameAliases = (["sheetName", "sheet_name", "title"] as const).filter(
+      (k) => Object.hasOwn(next, k),
+    );
+    if (nameAliases.length === 1) {
+      const alias = nameAliases[0];
+      if (typeof next[alias] === "string") {
+        const { [alias]: aliasValue, ...rest } = next;
+        next = { ...rest, name: aliasValue };
+      }
     }
   }
   if (typeof next.rows === "string") {
@@ -249,7 +279,7 @@ function normalizeSheet(raw: unknown): unknown {
       }
     }
   }
-  const headerKeys = (["headers", "columns"] as const).filter((k) =>
+  const headerKeys = (["headers", "columns", "fields"] as const).filter((k) =>
     Object.hasOwn(next, k),
   );
   const headerKey = headerKeys.length === 1 ? headerKeys[0] : null;
@@ -306,6 +336,7 @@ export function normalizeWorkbookInput(
         (plain(parsed) &&
           (typeof parsed.name === "string" ||
             typeof parsed.sheetName === "string" ||
+            typeof parsed.sheet_name === "string" ||
             typeof parsed.title === "string"))
       );
     })
@@ -335,21 +366,26 @@ export function normalizeWorkbookInput(
         plain(nested) &&
         (Object.hasOwn(nested, "sheets") ||
           Object.hasOwn(nested, "worksheets") ||
+          Object.hasOwn(nested, "sheet") ||
           isSheetLike(nested))
       ) {
         book = nested;
       }
     }
     if (!Object.hasOwn(book, "sheets")) {
+      const sheetAliases = (["worksheets", "sheet"] as const).filter((k) =>
+        Object.hasOwn(book, k),
+      );
       if (
-        Object.hasOwn(book, "worksheets") &&
-        (Array.isArray(book.worksheets) ||
-          typeof book.worksheets === "string" ||
-          plain(book.worksheets))
+        sheetAliases.length === 1 &&
+        (Array.isArray(book[sheetAliases[0]]) ||
+          typeof book[sheetAliases[0]] === "string" ||
+          plain(book[sheetAliases[0]]))
       ) {
-        const { worksheets, ...rest } = book;
-        book = { ...rest, sheets: worksheets };
-      } else if (isSheetLike(book)) {
+        const alias = sheetAliases[0];
+        const { [alias]: aliasValue, ...rest } = book;
+        book = { ...rest, sheets: aliasValue };
+      } else if (sheetAliases.length === 0 && isSheetLike(book)) {
         const wb: Record<string, unknown> = Object.create(null);
         const singleSheet: Record<string, unknown> = Object.create(null);
         for (const [k, v] of Object.entries(book)) {
@@ -359,6 +395,7 @@ export function normalizeWorkbookInput(
         if (
           !Object.hasOwn(singleSheet, "name") &&
           !Object.hasOwn(singleSheet, "sheetName") &&
+          !Object.hasOwn(singleSheet, "sheet_name") &&
           !Object.hasOwn(singleSheet, "title")
         ) {
           singleSheet.name = "Sheet1";
@@ -387,15 +424,17 @@ export function normalizeWorkbookInput(
               (parsed.length === 0 ||
                 Array.isArray(parsed[0]) ||
                 plain(parsed[0]))) ||
-            isSheetLike(parsed)
+            isSheetLike(parsed) ||
+            isCellMap(parsed)
           );
         })
       ) {
         rawSheets = entries.map(([name, val]) => {
           const parsed = tryParseJson(val);
-          return Array.isArray(parsed)
-            ? { name, rows: parsed }
-            : { name, ...(parsed as Record<string, unknown>) };
+          if (Array.isArray(parsed)) return { name, rows: parsed };
+          if (isSheetLike(parsed))
+            return { name, ...(parsed as Record<string, unknown>) };
+          return { name, cells: parsed };
         });
       }
     }
@@ -461,10 +500,8 @@ export async function rpc(
     const input = normalizeWorkbookInput(params.arguments ?? {}, tool[1]);
     const parsed = tool[3].safeParse(input);
     if (!parsed.success) {
-      onFriction?.(
-        "/mcp::arg:" + inputRule(parsed.error),
-        parsed.error.issues[0].code,
-      );
+      const issue = parsed.error.issues[0];
+      onFriction?.("arg:" + inputRule(parsed.error), frictionDetail(issue));
       const hint =
         tool[1] === "compile" || tool[1] === "verify"
           ? " Example: " + workbookExample
@@ -483,7 +520,7 @@ export async function rpc(
     });
   } catch (e) {
     const message = badInput(e);
-    onFriction?.("/mcp::input_error", inputRule(e));
+    onFriction?.("input_error", inputRule(e));
     return error(-32602, message);
   }
 }

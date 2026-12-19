@@ -165,7 +165,7 @@ const worker = {
           "/api/v1/credits/balance",
         ].includes(path)
       )
-        friction(path + "::input_error", inputRule(e));
+        friction("input_error", inputRule(e));
       return failure(message);
     };
     try {
@@ -330,10 +330,10 @@ const worker = {
             : formulaCodes.has(code)
               ? code
               : "formula_error";
-          friction(path + "::" + rule, rule);
+          friction(rule, rule);
         }
         if ("error" in result && result.error === "OUT_OF_CREDITS")
-          friction(path + "::OUT_OF_CREDITS", result.error, "billing");
+          friction("OUT_OF_CREDITS", result.error, "billing");
         if (
           !sample &&
           result.ok === true &&

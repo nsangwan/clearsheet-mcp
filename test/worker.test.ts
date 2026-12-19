@@ -386,7 +386,7 @@ it("separates sample, failed real and successful real events and forwards intern
   ).toEqual([
     "sample_run",
     "real_run",
-    "/api/v1/verify::#DIV/0!",
+    "#DIV/0!",
     "real_run",
     "own_data_success",
   ]);
@@ -597,10 +597,10 @@ it("returns 402 without artifacts at exhaustion and allows free verification", a
     }),
   ).toEqual([
     "real_run",
-    ["friction", "billing", "/api/v1/compile::OUT_OF_CREDITS"],
+    ["friction", "billing", "OUT_OF_CREDITS"],
     "mcp_call",
     "real_run",
-    ["friction", "billing", "/mcp::OUT_OF_CREDITS"],
+    ["friction", "billing", "OUT_OF_CREDITS"],
   ]);
   expect(r).toMatchObject({
     status: 402,
@@ -806,7 +806,7 @@ it.each(["REST", "MCP"])(
                 kind: "friction",
                 route,
                 category: "verifier_fail",
-                rule: route + "::" + friction[0],
+                rule: friction[0],
                 message: friction[1],
               },
             ]
@@ -934,12 +934,14 @@ it("returns actionable MCP errors and keeps private fields out of friction", asy
     .map(([, init]) => JSON.parse(String(init?.body)))
     .filter((e) => e.kind === "friction");
   expect(events.map((e) => e.rule)).toEqual([
-    "/mcp::arg:sheets.0.name",
-    "/mcp::arg:sheets.0.cells",
-    "/mcp::input_error",
+    "arg:sheets.0.name",
+    "arg:sheets.0.cells",
+    "input_error",
   ]);
-  for (const e of events)
+  for (const e of events) {
     expect(e).toMatchObject({ route: "/mcp", category: "verifier_fail" });
+    expect(e.rule).not.toContain("/mcp::");
+  }
   expect(JSON.stringify(events)).not.toContain("Private");
 });
 
@@ -1003,7 +1005,7 @@ it("excludes broken samples and logs only real formula and assertion codes", asy
   );
   expect(
     events.filter((e) => e.kind === "friction").map((e) => e.rule),
-  ).toEqual(["/api/v1/chart::#DIV/0!", "/mcp::assertion"]);
+  ).toEqual(["#DIV/0!", "assertion"]);
   expect(JSON.stringify(events)).not.toContain("Private");
 });
 
@@ -1068,10 +1070,24 @@ it("coerces additional real-world LLM MCP shapes without weakening strict valida
     [{ name: "Data", rows: [[5, "=A1*3"]] }],
     // spec / workbook wrapping worksheets or top-level sheet
     { workbook: { worksheets: [{ name: "Data", rows: [[5, "=A1*3"]] }] } },
+    { workbook: { sheet: { name: "Data", rows: [[5, "=A1*3"]] } } },
     { spec: { rows: [[5, "=A1*3"]] } },
-    // sheetName / title aliases
+    // singular sheet alias and named sheet map with sparse A1 cell map
+    { sheet: { name: "Data", rows: [[5, "=A1*3"]] } },
+    { sheets: { Data: { A1: 5, B1: "=A1*3" } } },
+    // sheetName / sheet_name / title aliases and fields header alias
     { sheets: [{ sheetName: "Data", rows: [[5, "=A1*3"]] }] },
+    { sheets: [{ sheet_name: "Data", rows: [[5, "=A1*3"]] }] },
     { sheets: [{ title: "Data", rows: [[5, "=A1*3"]] }] },
+    {
+      sheets: [
+        {
+          sheet_name: "Data",
+          fields: ["Qty", "Total"],
+          records: [{ Total: "=A2*3", Qty: 5 }],
+        },
+      ],
+    },
     // JSON-stringified data / headers / columns
     {
       sheets: [
@@ -1179,9 +1195,15 @@ it("coerces additional real-world LLM MCP shapes without weakening strict valida
   // Strict validation rejects ambiguous aliases, duplicates, and unknown keys
   const invalidCases = [
     { rows: [[1]], extra: true },
+    {
+      sheet: { name: "S", rows: [[1]] },
+      worksheets: [{ name: "S", rows: [[1]] }],
+    },
     { sheets: [{ name: "S", sheetName: "S2", title: "S3", rows: [[1]] }] },
+    { sheets: [{ sheetName: "S", sheet_name: "S2", rows: [[1]] }] },
     { sheets: [{ name: "S", data: [[1]], values: [[1]] }] },
     { sheets: [{ name: "S", headers: ["A"], columns: ["A"], rows: [[1]] }] },
+    { sheets: [{ name: "S", headers: ["A"], fields: ["A"], rows: [[1]] }] },
     {
       sheets: [
         {
@@ -1368,4 +1390,61 @@ it("accepts signed Polar order.paid webhook when product id is nested under data
   expect(JSON.parse(String(spy.mock.calls[0][1]?.body)).stage).toBe(
     "checkout_paid",
   );
+});
+
+it("emits non-duplicated friction keys and actionable custom messages for refine failures", async () => {
+  const spy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response());
+  const call = (args: unknown) =>
+    request("/mcp", toolCall("compile_verified_xlsx", args), undefined, {
+      "x-ops-telemetry-test": "1",
+    });
+
+  const emptySheet = await call({ sheets: [{ name: "Empty" }] });
+  expect(emptySheet.error.code).toBe(-32602);
+  expect(emptySheet.error.message).toContain(
+    "sheets.0 Sheet must include 'rows' (2D array) or 'cells' (A1 address map)",
+  );
+  expect(emptySheet.error.message).toContain('Example: {"sheets":');
+
+  const dualCell = await call({
+    sheets: [
+      {
+        name: "PrivateSheet",
+        cells: { A1: { value: 1, formula: "=1" } },
+      },
+    ],
+  });
+  expect(dualCell.error.code).toBe(-32602);
+  expect(dualCell.error.message).toContain(
+    "Cell object must set either 'value' or 'formula', not both",
+  );
+  expect(dualCell.error.message).toContain('Example: {"sheets":');
+
+  const events = spy.mock.calls
+    .map(([, init]) => JSON.parse(String(init?.body)))
+    .filter((e) => e.kind === "friction");
+  expect(events).toEqual([
+    {
+      app: "clearsheet-mcp",
+      kind: "friction",
+      route: "/mcp",
+      category: "verifier_fail",
+      rule: "arg:sheets.0",
+      message:
+        "Sheet must include 'rows' (2D array) or 'cells' (A1 address map)",
+    },
+    {
+      app: "clearsheet-mcp",
+      kind: "friction",
+      route: "/mcp",
+      category: "verifier_fail",
+      rule: "arg:sheets.0.cells",
+      message: "Cell object must set either 'value' or 'formula', not both",
+    },
+  ]);
+  for (const e of events) {
+    expect(e.rule).not.toContain("::");
+    expect(e.message).not.toBe("custom");
+  }
+  expect(JSON.stringify(events)).not.toContain("PrivateSheet");
 });

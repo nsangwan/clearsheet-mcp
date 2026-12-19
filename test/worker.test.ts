@@ -1024,3 +1024,224 @@ it("normalizes common LLM MCP sheet shapes and returns actionable hints when emp
   expect(bad.error.message).toContain("Sheet must include 'rows'");
   expect(bad.error.message).toContain('Example: {"sheets":');
 });
+
+it("coerces additional real-world LLM MCP shapes without weakening strict validation", async () => {
+  const validCases = [
+    // Top-level unnamed sheet (rows / data / cells / columns / stringified rows)
+    { rows: [[5, "=A1*3"]] },
+    { data: [[5, "=A1*3"]] },
+    { cells: { A1: 5, B1: "=A1*3" } },
+    { columns: ["Qty", "Total"], rows: [[5, "=A2*3"]] },
+    { rows: JSON.stringify([[5, "=A1*3"]]) },
+    // Bare array of sheet objects
+    [{ name: "Data", rows: [[5, "=A1*3"]] }],
+    // spec / workbook wrapping worksheets or top-level sheet
+    { workbook: { worksheets: [{ name: "Data", rows: [[5, "=A1*3"]] }] } },
+    { spec: { rows: [[5, "=A1*3"]] } },
+    // sheetName / title aliases
+    { sheets: [{ sheetName: "Data", rows: [[5, "=A1*3"]] }] },
+    { sheets: [{ title: "Data", rows: [[5, "=A1*3"]] }] },
+    // JSON-stringified data / headers / columns
+    {
+      sheets: [
+        {
+          name: "Data",
+          columns: JSON.stringify(["Qty", "Total"]),
+          data: JSON.stringify([[5, "=A2*3"]]),
+        },
+      ],
+    },
+    // Row-object arrays (rows / records) and named sheet map with row objects
+    {
+      sheets: [
+        {
+          name: "Data",
+          rows: [
+            { Item: "Tea", Qty: 5, Total: "=B2*3" },
+            { Item: "Cup", Qty: 2 },
+          ],
+        },
+      ],
+    },
+    {
+      sheets: [
+        {
+          name: "Data",
+          columns: ["Qty", "Total"],
+          records: [{ Total: "=A2*3", Qty: 5 }],
+        },
+      ],
+    },
+    {
+      sheets: {
+        Data: [{ Qty: 5, Total: "=A2*3" }],
+      },
+    },
+    // Sparse cells as array of { cell | ref | address } objects (and stringified)
+    {
+      sheets: [
+        {
+          name: "Data",
+          cells: [
+            { cell: "A1", value: 5 },
+            { ref: "B1", formula: "=A1*3" },
+          ],
+        },
+      ],
+    },
+    {
+      sheets: [
+        {
+          name: "Data",
+          cells: JSON.stringify([
+            { address: "A1", value: 5 },
+            { address: "B1", formula: "=A1*3" },
+          ]),
+        },
+      ],
+    },
+  ];
+  for (const args of validCases) {
+    const r = await request(
+      "/mcp",
+      toolCall("verify_spreadsheet_formulas", args),
+    );
+    expect(r.error, JSON.stringify(args)).toBeUndefined();
+    const body = JSON.parse(r.result.content[0].text);
+    expect(body.ok, JSON.stringify(args)).toBe(true);
+    expect(Object.values(body.values), JSON.stringify(args)).toContain(15);
+  }
+
+  // Formula errors inside coerced shapes are still caught and never charged
+  const brokenCoerced = await request(
+    "/mcp",
+    toolCall("compile_verified_xlsx", {
+      sheets: [
+        {
+          name: "Data",
+          cells: [{ cell: "A1", formula: "=1/0" }],
+        },
+      ],
+    }),
+  );
+  expect(brokenCoerced.error).toBeUndefined();
+  expect(JSON.parse(brokenCoerced.result.content[0].text)).toMatchObject({
+    ok: false,
+    creditsCharged: 0,
+    verification: {
+      zeroErrorProof: false,
+      errors: [{ cell: "Data!A1", code: "#DIV/0!" }],
+    },
+  });
+
+  // Single unnamed sheet passed directly as sheets must NOT treat "rows" as a sheet name
+  const unnamedSheetsObj = await request(
+    "/mcp",
+    toolCall("verify_spreadsheet_formulas", {
+      sheets: { rows: [[5, "=A1*3"]] },
+    }),
+  );
+  expect(unnamedSheetsObj.error.code).toBe(-32602);
+  expect(unnamedSheetsObj.error.message).toContain("sheets.0.name");
+  expect(unnamedSheetsObj.error.message).toContain('Example: {"sheets":');
+
+  // Strict validation rejects ambiguous aliases, duplicates, and unknown keys
+  const invalidCases = [
+    { rows: [[1]], extra: true },
+    { sheets: [{ name: "S", sheetName: "S2", title: "S3", rows: [[1]] }] },
+    { sheets: [{ name: "S", data: [[1]], values: [[1]] }] },
+    { sheets: [{ name: "S", headers: ["A"], columns: ["A"], rows: [[1]] }] },
+    {
+      sheets: [
+        {
+          name: "S",
+          cells: [
+            { cell: "A1", value: 1 },
+            { cell: "A1", value: 2 },
+          ],
+        },
+      ],
+    },
+    {
+      sheets: [
+        {
+          name: "S",
+          cells: [{ cell: "A1", value: 1, extra: true }],
+        },
+      ],
+    },
+    // __proto__ keys must never pollute prototypes or bypass strict validation
+    {
+      sheets: [
+        {
+          name: "S",
+          cells: [
+            { cell: "A1", value: 1 },
+            { cell: "__proto__", value: 2 },
+          ],
+        },
+      ],
+    },
+    JSON.parse('{"__proto__":{"polluted":true},"rows":[["A"],[1]]}'),
+    // Non-string columns/headers with row-objects must not be silently dropped
+    {
+      sheets: [
+        {
+          name: "S",
+          columns: [{ key: "Qty" }],
+          records: [{ Qty: 5 }],
+        },
+      ],
+    },
+    // Non-string name on single-sheet shorthand must not be silently overwritten
+    { name: 123, rows: [[1]] },
+  ];
+  for (const args of invalidCases) {
+    const r = await request(
+      "/mcp",
+      toolCall("verify_spreadsheet_formulas", args),
+    );
+    expect(r.error?.code, JSON.stringify(args)).toBe(-32602);
+    expect(r.error?.message, JSON.stringify(args)).toContain(
+      'Example: {"sheets":',
+    );
+  }
+
+  // render_verified_svg_chart supports bare chart object, JSON-stringified chart, and returns chart example on error
+  for (const args of [
+    {
+      type: "bar",
+      labels: ["Q1"],
+      series: [{ name: "Units", values: [99] }],
+    },
+    {
+      chart: JSON.stringify({
+        type: "bar",
+        labels: ["Q1"],
+        series: [{ name: "Units", values: [99] }],
+      }),
+    },
+  ]) {
+    const r = await request(
+      "/mcp",
+      toolCall("render_verified_svg_chart", args),
+    );
+    expect(r.error).toBeUndefined();
+    expect(JSON.parse(r.result.content[0].text).svg).toContain("Units");
+  }
+  for (const args of [
+    { type: "bar", extra: true },
+    JSON.parse(
+      '{"__proto__":{"polluted":true},"type":"bar","labels":["Q1"],"series":[{"name":"Units","values":[99]}]}',
+    ),
+  ]) {
+    const badChart = await request(
+      "/mcp",
+      toolCall("render_verified_svg_chart", args),
+    );
+    expect(badChart.error.code, JSON.stringify(args)).toBe(-32602);
+    expect(badChart.error.message, JSON.stringify(args)).toContain(
+      'Example: {"chart":',
+    );
+  }
+});

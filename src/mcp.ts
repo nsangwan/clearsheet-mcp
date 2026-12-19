@@ -12,6 +12,8 @@ export const chartInput = z.strictObject({
 });
 const workbookExample =
   '{"sheets":[{"name":"Sheet1","rows":[["Item","Amount"],["Tea",10],["Total","=SUM(B2:B2)"]]}]}';
+const chartExample =
+  '{"chart":{"type":"bar","labels":["Q1","Q2"],"series":[{"name":"Revenue","values":[10,20]}]}}';
 const definitions = [
   [
     "compile_verified_xlsx",
@@ -78,7 +80,11 @@ export function badInput(e: unknown) {
   if (e instanceof z.ZodError)
     return e.issues
       .slice(0, 4)
-      .map((i) => i.path.join(".") + " " + i.message.slice(0, 200))
+      .map(
+        (i) =>
+          (i.path.length ? i.path.join(".") + " " : "") +
+          i.message.slice(0, 200),
+      )
       .join(", ");
   if (e instanceof Fault || e instanceof InputError) return e.message;
   if (e instanceof SyntaxError) return "Invalid JSON";
@@ -101,49 +107,163 @@ function tryParseJson(value: unknown): unknown {
   }
 }
 
+function parseArray(value: unknown): unknown[] | null {
+  const parsed = tryParseJson(value);
+  return Array.isArray(parsed) ? parsed : null;
+}
+
+function parsePlain(value: unknown): Record<string, unknown> | null {
+  const parsed = tryParseJson(value);
+  return plain(parsed) ? parsed : null;
+}
+
 function isSheetLike(value: unknown): value is Record<string, unknown> {
   if (!plain(value)) return false;
+  const parsedCells = tryParseJson(value.cells);
   return (
-    Array.isArray(value.rows) ||
-    Array.isArray(value.data) ||
-    Array.isArray(value.values) ||
-    plain(value.cells) ||
-    Array.isArray(value.headers)
+    parseArray(value.rows) !== null ||
+    parseArray(value.data) !== null ||
+    parseArray(value.values) !== null ||
+    parseArray(value.records) !== null ||
+    plain(parsedCells) ||
+    Array.isArray(parsedCells) ||
+    parseArray(value.headers) !== null ||
+    parseArray(value.columns) !== null
   );
+}
+
+function normalizeCellsArray(raw: unknown[]): Record<string, unknown> | null {
+  if (raw.length === 0) return null;
+  const out: Record<string, unknown> = Object.create(null);
+  for (const item of raw) {
+    if (!plain(item)) return null;
+    const addrKeys = ["cell", "ref", "address"].filter((k) =>
+      Object.hasOwn(item, k),
+    );
+    if (addrKeys.length !== 1) return null;
+    const addrKey = addrKeys[0];
+    const addr = item[addrKey];
+    if (typeof addr !== "string" || addr.length === 0 || addr === "__proto__")
+      return null;
+    if (Object.hasOwn(out, addr)) return null;
+    const { [addrKey]: _, ...cellRest } = item;
+    out[addr] = cellRest;
+  }
+  return out;
+}
+
+function normalizeRowObjects(
+  rows: unknown[],
+  explicitHeaders?: unknown[],
+): unknown[][] | null {
+  if (rows.length === 0 || !rows.every((r) => plain(r))) return null;
+  const records = rows as Record<string, unknown>[];
+  const keys: string[] = [];
+  const seen = new Set<string>();
+  if (explicitHeaders !== undefined) {
+    if (
+      !Array.isArray(explicitHeaders) ||
+      explicitHeaders.length === 0 ||
+      !explicitHeaders.every((h) => typeof h === "string")
+    ) {
+      return null;
+    }
+    for (const h of explicitHeaders as string[]) {
+      if (!seen.has(h)) {
+        seen.add(h);
+        keys.push(h);
+      }
+    }
+  }
+  for (const rec of records) {
+    for (const k of Object.keys(rec)) {
+      if (!seen.has(k)) {
+        seen.add(k);
+        keys.push(k);
+      }
+    }
+  }
+  if (keys.length === 0) return null;
+  const table: unknown[][] = [keys];
+  for (const rec of records) {
+    table.push(keys.map((k) => (Object.hasOwn(rec, k) ? rec[k] : null)));
+  }
+  return table;
 }
 
 function normalizeSheet(raw: unknown): unknown {
   const sheet = tryParseJson(raw);
   if (!plain(sheet)) return sheet;
   let next: Record<string, unknown> = sheet;
+  if (next.name === undefined) {
+    const hasSheetName = typeof next.sheetName === "string";
+    const hasTitle = typeof next.title === "string";
+    if (hasSheetName && !hasTitle) {
+      const { sheetName, ...rest } = next;
+      next = { ...rest, name: sheetName };
+    } else if (hasTitle && !hasSheetName) {
+      const { title, ...rest } = next;
+      next = { ...rest, name: title };
+    }
+  }
   if (typeof next.rows === "string") {
-    const parsedRows = tryParseJson(next.rows);
-    if (Array.isArray(parsedRows)) next = { ...next, rows: parsedRows };
+    const parsedRows = parseArray(next.rows);
+    if (parsedRows) next = { ...next, rows: parsedRows };
   }
   if (typeof next.cells === "string") {
     const parsedCells = tryParseJson(next.cells);
-    if (plain(parsedCells)) next = { ...next, cells: parsedCells };
+    if (plain(parsedCells) || Array.isArray(parsedCells)) {
+      next = { ...next, cells: parsedCells };
+    }
   }
-  if (next.rows === undefined && Array.isArray(next.data)) {
-    const { data, ...rest } = next;
-    next = { ...rest, rows: data };
-  } else if (next.rows === undefined && Array.isArray(next.values)) {
-    const { values, ...rest } = next;
-    next = { ...rest, rows: values };
+  if (Array.isArray(next.cells)) {
+    const cellMap = normalizeCellsArray(next.cells);
+    if (cellMap) next = { ...next, cells: cellMap };
   }
-  if (Array.isArray(next.headers)) {
-    const { headers, ...rest } = next;
+  if (next.rows === undefined) {
+    const rowAliases = (["data", "values", "records"] as const).filter((k) =>
+      Object.hasOwn(next, k),
+    );
+    if (rowAliases.length === 1) {
+      const alias = rowAliases[0];
+      const parsed = parseArray(next[alias]);
+      if (parsed !== null) {
+        const { [alias]: _, ...rest } = next;
+        next = { ...rest, rows: parsed };
+      }
+    }
+  }
+  const headerKeys = (["headers", "columns"] as const).filter((k) =>
+    Object.hasOwn(next, k),
+  );
+  const headerKey = headerKeys.length === 1 ? headerKeys[0] : null;
+  const parsedHeaders = headerKey ? parseArray(next[headerKey]) : null;
+  let headersConsumed = false;
+  if (Array.isArray(next.rows) && next.rows.length > 0 && plain(next.rows[0])) {
+    const table = normalizeRowObjects(next.rows, parsedHeaders ?? undefined);
+    if (table) {
+      if (headerKey && parsedHeaders !== null) {
+        const { [headerKey]: _, ...rest } = next;
+        next = { ...rest, header: rest.header ?? true, rows: table };
+        headersConsumed = true;
+      } else {
+        next = { ...next, header: next.header ?? true, rows: table };
+      }
+    }
+  }
+  if (!headersConsumed && headerKey && parsedHeaders !== null) {
+    const { [headerKey]: _, ...rest } = next;
     if (Array.isArray(rest.rows)) {
       next = {
         ...rest,
         header: rest.header ?? true,
-        rows: [headers, ...rest.rows],
+        rows: [parsedHeaders, ...rest.rows],
       };
     } else if (rest.rows === undefined && rest.cells === undefined) {
       next = {
         ...rest,
         header: rest.header ?? true,
-        rows: [headers],
+        rows: [parsedHeaders],
       };
     }
   }
@@ -151,6 +271,7 @@ function normalizeSheet(raw: unknown): unknown {
 }
 
 const workbookTopKeys = new Set(["asOf", "charts", "report", "assertions"]);
+const chartTopKeys = new Set(["sheets", "asOf", "assertions"]);
 
 export function normalizeWorkbookInput(
   input: unknown,
@@ -158,27 +279,76 @@ export function normalizeWorkbookInput(
 ) {
   if (action === "balance") return input;
   const top = tryParseJson(input);
+  if (
+    action !== "chart" &&
+    Array.isArray(top) &&
+    top.length > 0 &&
+    top.every((item) => {
+      const parsed = tryParseJson(item);
+      return (
+        isSheetLike(parsed) ||
+        (plain(parsed) &&
+          (typeof parsed.name === "string" ||
+            typeof parsed.sheetName === "string" ||
+            typeof parsed.title === "string"))
+      );
+    })
+  ) {
+    return { sheets: top.map(normalizeSheet) };
+  }
   if (!plain(top)) return top;
   let book: Record<string, unknown> = top;
-  if (action !== "chart" && !Object.hasOwn(book, "sheets")) {
+  if (action === "chart") {
+    if (typeof book.chart === "string") {
+      const parsedChart = parsePlain(book.chart);
+      if (parsedChart) book = { ...book, chart: parsedChart };
+    } else if (!Object.hasOwn(book, "chart") && typeof book.type === "string") {
+      const topLevel: Record<string, unknown> = Object.create(null);
+      const chartObj: Record<string, unknown> = Object.create(null);
+      for (const [k, v] of Object.entries(book)) {
+        if (chartTopKeys.has(k)) topLevel[k] = v;
+        else chartObj[k] = v;
+      }
+      book = { ...topLevel, chart: chartObj };
+    }
+  } else if (!Object.hasOwn(book, "sheets")) {
     const keys = Object.keys(book);
     if (keys.length === 1 && (keys[0] === "spec" || keys[0] === "workbook")) {
       const nested = tryParseJson(book[keys[0]]);
-      if (plain(nested) && Object.hasOwn(nested, "sheets")) book = nested;
-    } else if (
-      Object.hasOwn(book, "worksheets") &&
-      (Array.isArray(book.worksheets) || typeof book.worksheets === "string")
-    ) {
-      const { worksheets, ...rest } = book;
-      book = { ...rest, sheets: worksheets };
-    } else if (typeof book.name === "string" && isSheetLike(book)) {
-      const wb: Record<string, unknown> = {};
-      const singleSheet: Record<string, unknown> = {};
-      for (const [k, v] of Object.entries(book)) {
-        if (workbookTopKeys.has(k)) wb[k] = v;
-        else singleSheet[k] = v;
+      if (
+        plain(nested) &&
+        (Object.hasOwn(nested, "sheets") ||
+          Object.hasOwn(nested, "worksheets") ||
+          isSheetLike(nested))
+      ) {
+        book = nested;
       }
-      book = { ...wb, sheets: [singleSheet] };
+    }
+    if (!Object.hasOwn(book, "sheets")) {
+      if (
+        Object.hasOwn(book, "worksheets") &&
+        (Array.isArray(book.worksheets) ||
+          typeof book.worksheets === "string" ||
+          plain(book.worksheets))
+      ) {
+        const { worksheets, ...rest } = book;
+        book = { ...rest, sheets: worksheets };
+      } else if (isSheetLike(book)) {
+        const wb: Record<string, unknown> = Object.create(null);
+        const singleSheet: Record<string, unknown> = Object.create(null);
+        for (const [k, v] of Object.entries(book)) {
+          if (workbookTopKeys.has(k)) wb[k] = v;
+          else singleSheet[k] = v;
+        }
+        if (
+          !Object.hasOwn(singleSheet, "name") &&
+          !Object.hasOwn(singleSheet, "sheetName") &&
+          !Object.hasOwn(singleSheet, "title")
+        ) {
+          singleSheet.name = "Sheet1";
+        }
+        book = { ...wb, sheets: [singleSheet] };
+      }
     }
   }
   let rawSheets: unknown = book.sheets;
@@ -188,21 +358,29 @@ export function normalizeWorkbookInput(
       rawSheets = parsedSheets;
   }
   if (plain(rawSheets)) {
-    if (typeof rawSheets.name === "string" && isSheetLike(rawSheets)) {
+    if (isSheetLike(rawSheets)) {
       rawSheets = [rawSheets];
     } else {
       const entries = Object.entries(rawSheets);
       if (
         entries.length > 0 &&
-        entries.every(
-          ([, v]) =>
-            (Array.isArray(v) && (v.length === 0 || Array.isArray(v[0]))) ||
-            isSheetLike(v),
-        )
+        entries.every(([, v]) => {
+          const parsed = tryParseJson(v);
+          return (
+            (Array.isArray(parsed) &&
+              (parsed.length === 0 ||
+                Array.isArray(parsed[0]) ||
+                plain(parsed[0]))) ||
+            isSheetLike(parsed)
+          );
+        })
       ) {
-        rawSheets = entries.map(([name, val]) =>
-          Array.isArray(val) ? { name, rows: val } : { name, ...(val as Record<string, unknown>) },
-        );
+        rawSheets = entries.map(([name, val]) => {
+          const parsed = tryParseJson(val);
+          return Array.isArray(parsed)
+            ? { name, rows: parsed }
+            : { name, ...(parsed as Record<string, unknown>) };
+        });
       }
     }
   }
@@ -274,7 +452,9 @@ export async function rpc(
       const hint =
         tool[1] === "compile" || tool[1] === "verify"
           ? " Example: " + workbookExample
-          : "";
+          : tool[1] === "chart"
+            ? " Example: " + chartExample
+            : "";
       return error(
         -32602,
         "Invalid tool arguments: " + badInput(parsed.error) + hint,

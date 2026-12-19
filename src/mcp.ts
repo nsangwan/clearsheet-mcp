@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { workbook, chart, InputError } from "./engine/spec";
 import { Fault } from "./engine/parser";
+import { packs, publicPacks } from "./billing/polar";
 import server from "../server.json";
 export const chartInput = z.strictObject({
   chart,
@@ -10,10 +11,38 @@ export const chartInput = z.strictObject({
   asOf: workbook.shape.asOf,
   assertions: workbook.shape.assertions,
 });
-const workbookExample =
-  '{"sheets":[{"name":"Sheet1","rows":[["Item","Amount"],["Tea",10],["Total","=SUM(B2:B2)"]]}]}';
-const chartExample =
-  '{"chart":{"type":"bar","labels":["Q1","Q2"],"series":[{"name":"Revenue","values":[10,20]}]}}';
+const minimalWorkbookExample = {
+  sheets: [
+    {
+      name: "Sheet1",
+      rows: [
+        ["Item", "Amount"],
+        ["Tea", 10],
+        ["Total", "=SUM(B2:B2)"],
+      ],
+    },
+  ],
+};
+const minimalChartExample = {
+  chart: {
+    type: "bar",
+    labels: ["Q1", "Q2"],
+    series: [{ name: "Revenue", values: [10, 20] }],
+  },
+};
+const workbookExample = JSON.stringify(minimalWorkbookExample);
+const chartExample = JSON.stringify(minimalChartExample);
+const upgradeSummary =
+  " Upgrade credits (100 free included): $10 (500 credits, CS5H) " +
+  packs.CS5H.checkoutUrl +
+  " | $29 (2,000 credits, CS2K) " +
+  packs.CS2K.checkoutUrl;
+const upgradeInfo = {
+  freeCredits: 100,
+  packs: publicPacks,
+  CS5H: packs.CS5H.checkoutUrl,
+  CS2K: packs.CS2K.checkoutUrl,
+};
 const definitions = [
   [
     "compile_verified_xlsx",
@@ -129,20 +158,95 @@ function plain(value: unknown): value is Record<string, unknown> {
 }
 
 const cellAddrRe = /^[a-zA-Z]{1,3}[1-9]\d{0,6}$/;
+const FORBIDDEN_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+const MAX_JSON_PARSE_BYTES = 512_000;
+const MAX_NORMALIZE_DEPTH = 16;
+const MAX_WRAPPER_UNWRAP_DEPTH = 4;
+const MAX_NORMALIZE_NODES = 100_000;
+const MAX_JSON_UNWRAP_PASSES = 2;
+
+const WRAPPER_KEYS = new Set(["spec", "workbook", "input", "data", "payload"]);
+const SHEET_ALIASES = ["worksheets", "sheet", "tabs", "tables"] as const;
+const SHEET_NAME_ALIASES = ["sheetName", "sheet_name", "title"] as const;
+const KNOWN_SHEET_KEYS = new Set([
+  "name",
+  ...SHEET_NAME_ALIASES,
+  "rows",
+  "data",
+  "values",
+  "records",
+  "cells",
+  "headers",
+  "columns",
+  "fields",
+  "columnWidths",
+  "header",
+  "autoFilter",
+]);
+
+function assertSafeTree(value: unknown): void {
+  let nodes = 0;
+  const stack: [unknown, number][] = [[value, 0]];
+  while (stack.length > 0) {
+    const [curr, depth] = stack.pop()!;
+    if (curr === null || typeof curr !== "object") continue;
+    if (depth > MAX_NORMALIZE_DEPTH) {
+      throw new InputError("Input nesting exceeds maximum depth");
+    }
+    nodes += 1;
+    if (nodes > MAX_NORMALIZE_NODES) {
+      throw new InputError("Input exceeds maximum structure size");
+    }
+    if (Array.isArray(curr)) {
+      for (let i = 0; i < curr.length; i++) {
+        const item = curr[i];
+        if (item !== null && typeof item === "object") {
+          stack.push([item, depth + 1]);
+        }
+      }
+    } else if (plain(curr)) {
+      for (const key of Object.keys(curr)) {
+        if (FORBIDDEN_KEYS.has(key)) {
+          throw new InputError("Forbidden key in input: " + key);
+        }
+        const child = curr[key];
+        if (child !== null && typeof child === "object") {
+          stack.push([child, depth + 1]);
+        }
+      }
+    }
+  }
+}
 
 function tryParseJson(value: unknown): unknown {
   if (typeof value !== "string") return value;
-  const trimmed = value.trim();
-  if (
-    trimmed.length > 512_000 ||
-    (!trimmed.startsWith("{") && !trimmed.startsWith("["))
-  )
-    return value;
-  try {
-    return JSON.parse(trimmed);
-  } catch {
-    return value;
+  let curr: unknown = value;
+  for (let pass = 0; pass < MAX_JSON_UNWRAP_PASSES; pass++) {
+    if (typeof curr !== "string") break;
+    const trimmed = curr.trim();
+    if (trimmed.length === 0) return value;
+    const first = trimmed[0];
+    if (first !== "{" && first !== "[" && first !== '"') return value;
+    if (trimmed.length > MAX_JSON_PARSE_BYTES) {
+      throw new InputError("JSON string exceeds 512 KB limit");
+    }
+    try {
+      const parsed = JSON.parse(trimmed);
+      if (parsed !== null && typeof parsed === "object") {
+        assertSafeTree(parsed);
+        return parsed;
+      }
+      if (typeof parsed === "string") {
+        curr = parsed;
+        continue;
+      }
+      return value;
+    } catch (e) {
+      if (e instanceof InputError) throw e;
+      return value;
+    }
   }
+  return value;
 }
 
 function parseArray(value: unknown): unknown[] | null {
@@ -188,8 +292,10 @@ function normalizeCellsArray(raw: unknown[]): Record<string, unknown> | null {
     if (addrKeys.length !== 1) return null;
     const addrKey = addrKeys[0];
     const addr = item[addrKey];
-    if (typeof addr !== "string" || addr.length === 0 || addr === "__proto__")
-      return null;
+    if (typeof addr !== "string" || addr.length === 0) return null;
+    if (FORBIDDEN_KEYS.has(addr)) {
+      throw new InputError("Forbidden key in input: " + addr);
+    }
     if (Object.hasOwn(out, addr)) return null;
     const { [addrKey]: _, ...cellRest } = item;
     out[addr] = cellRest;
@@ -319,32 +425,87 @@ function normalizeSheet(raw: unknown): unknown {
 const workbookTopKeys = new Set(["asOf", "charts", "report", "assertions"]);
 const chartTopKeys = new Set(["sheets", "asOf", "assertions"]);
 
+function hasSheetNameKey(value: unknown): boolean {
+  return (
+    plain(value) &&
+    (typeof value.name === "string" ||
+      SHEET_NAME_ALIASES.some((k) => typeof value[k] === "string"))
+  );
+}
+
+function isSheetArray(value: unknown): value is unknown[] {
+  return (
+    Array.isArray(value) &&
+    value.length > 0 &&
+    value.every((item) => {
+      const parsed = tryParseJson(item);
+      return isSheetLike(parsed) || hasSheetNameKey(parsed);
+    })
+  );
+}
+
+function isNamedSheetValue(value: unknown): boolean {
+  const parsed = tryParseJson(value);
+  return (
+    (Array.isArray(parsed) &&
+      (parsed.length === 0 || Array.isArray(parsed[0]) || plain(parsed[0]))) ||
+    isSheetLike(parsed) ||
+    isCellMap(parsed)
+  );
+}
+
+function hasSheetsOrAlias(obj: Record<string, unknown>): boolean {
+  return (
+    Object.hasOwn(obj, "sheets") ||
+    SHEET_ALIASES.some((alias) => Object.hasOwn(obj, alias))
+  );
+}
+
+function unwrapNestedWorkbook(
+  book: Record<string, unknown>,
+  action: Action,
+): Record<string, unknown> {
+  let curr: Record<string, unknown> = book;
+  for (let depth = 0; depth < MAX_WRAPPER_UNWRAP_DEPTH; depth++) {
+    const isTarget =
+      action === "chart"
+        ? Object.hasOwn(curr, "chart") || typeof curr.type === "string"
+        : Object.hasOwn(curr, "sheets");
+    if (isTarget) return curr;
+    const keys = Object.keys(curr);
+    if (keys.length !== 1 || !WRAPPER_KEYS.has(keys[0])) {
+      return depth > 0 &&
+        action !== "chart" &&
+        (hasSheetsOrAlias(curr) || isSheetLike(curr))
+        ? curr
+        : book;
+    }
+    const nested = tryParseJson(curr[keys[0]]);
+    if (action !== "chart" && isSheetArray(nested)) {
+      return { sheets: nested };
+    }
+    if (!plain(nested)) return book;
+    curr = nested;
+  }
+  const finalTarget =
+    action === "chart"
+      ? Object.hasOwn(curr, "chart") || typeof curr.type === "string"
+      : hasSheetsOrAlias(curr) || isSheetLike(curr);
+  return finalTarget ? curr : book;
+}
+
 export function normalizeWorkbookInput(
   input: unknown,
   action: Action = "verify",
 ) {
+  assertSafeTree(input);
   if (action === "balance") return input;
   const top = tryParseJson(input);
-  if (
-    action !== "chart" &&
-    Array.isArray(top) &&
-    top.length > 0 &&
-    top.every((item) => {
-      const parsed = tryParseJson(item);
-      return (
-        isSheetLike(parsed) ||
-        (plain(parsed) &&
-          (typeof parsed.name === "string" ||
-            typeof parsed.sheetName === "string" ||
-            typeof parsed.sheet_name === "string" ||
-            typeof parsed.title === "string"))
-      );
-    })
-  ) {
+  if (action !== "chart" && isSheetArray(top)) {
     return { sheets: top.map(normalizeSheet) };
   }
   if (!plain(top)) return top;
-  let book: Record<string, unknown> = top;
+  let book: Record<string, unknown> = unwrapNestedWorkbook(top, action);
   if (action === "chart") {
     if (typeof book.chart === "string") {
       const parsedChart = parsePlain(book.chart);
@@ -358,24 +519,8 @@ export function normalizeWorkbookInput(
       }
       book = { ...topLevel, chart: chartObj };
     }
-  } else if (!Object.hasOwn(book, "sheets")) {
-    const keys = Object.keys(book);
-    if (keys.length === 1 && (keys[0] === "spec" || keys[0] === "workbook")) {
-      const nested = tryParseJson(book[keys[0]]);
-      if (
-        plain(nested) &&
-        (Object.hasOwn(nested, "sheets") ||
-          Object.hasOwn(nested, "worksheets") ||
-          Object.hasOwn(nested, "sheet") ||
-          isSheetLike(nested))
-      ) {
-        book = nested;
-      }
-    }
     if (!Object.hasOwn(book, "sheets")) {
-      const sheetAliases = (["worksheets", "sheet"] as const).filter((k) =>
-        Object.hasOwn(book, k),
-      );
+      const sheetAliases = SHEET_ALIASES.filter((k) => Object.hasOwn(book, k));
       if (
         sheetAliases.length === 1 &&
         (Array.isArray(book[sheetAliases[0]]) ||
@@ -385,23 +530,35 @@ export function normalizeWorkbookInput(
         const alias = sheetAliases[0];
         const { [alias]: aliasValue, ...rest } = book;
         book = { ...rest, sheets: aliasValue };
-      } else if (sheetAliases.length === 0 && isSheetLike(book)) {
-        const wb: Record<string, unknown> = Object.create(null);
-        const singleSheet: Record<string, unknown> = Object.create(null);
-        for (const [k, v] of Object.entries(book)) {
-          if (workbookTopKeys.has(k)) wb[k] = v;
-          else singleSheet[k] = v;
-        }
-        if (
-          !Object.hasOwn(singleSheet, "name") &&
-          !Object.hasOwn(singleSheet, "sheetName") &&
-          !Object.hasOwn(singleSheet, "sheet_name") &&
-          !Object.hasOwn(singleSheet, "title")
-        ) {
-          singleSheet.name = "Sheet1";
-        }
-        book = { ...wb, sheets: [singleSheet] };
       }
+    }
+  } else if (!Object.hasOwn(book, "sheets")) {
+    const sheetAliases = SHEET_ALIASES.filter((k) => Object.hasOwn(book, k));
+    if (
+      sheetAliases.length === 1 &&
+      (Array.isArray(book[sheetAliases[0]]) ||
+        typeof book[sheetAliases[0]] === "string" ||
+        plain(book[sheetAliases[0]]))
+    ) {
+      const alias = sheetAliases[0];
+      const { [alias]: aliasValue, ...rest } = book;
+      book = { ...rest, sheets: aliasValue };
+    } else if (sheetAliases.length === 0 && isSheetLike(book)) {
+      const wb: Record<string, unknown> = Object.create(null);
+      const singleSheet: Record<string, unknown> = Object.create(null);
+      for (const [k, v] of Object.entries(book)) {
+        if (workbookTopKeys.has(k)) wb[k] = v;
+        else singleSheet[k] = v;
+      }
+      if (
+        !Object.hasOwn(singleSheet, "name") &&
+        !Object.hasOwn(singleSheet, "sheetName") &&
+        !Object.hasOwn(singleSheet, "sheet_name") &&
+        !Object.hasOwn(singleSheet, "title")
+      ) {
+        singleSheet.name = "Sheet1";
+      }
+      book = { ...wb, sheets: [singleSheet] };
     }
   }
   let rawSheets: unknown = book.sheets;
@@ -411,32 +568,20 @@ export function normalizeWorkbookInput(
       rawSheets = parsedSheets;
   }
   if (plain(rawSheets)) {
-    if (isSheetLike(rawSheets)) {
+    const entries = Object.entries(rawSheets);
+    const hasNonSheetKey = entries.some(([k]) => !KNOWN_SHEET_KEYS.has(k));
+    const looksLikeNamedMap =
+      entries.length > 0 && entries.every(([, v]) => isNamedSheetValue(v));
+    if (looksLikeNamedMap && (hasNonSheetKey || !isSheetLike(rawSheets))) {
+      rawSheets = entries.map(([name, val]) => {
+        const parsed = tryParseJson(val);
+        if (Array.isArray(parsed)) return { name, rows: parsed };
+        if (isSheetLike(parsed))
+          return { name, ...(parsed as Record<string, unknown>) };
+        return { name, cells: parsed };
+      });
+    } else if (isSheetLike(rawSheets) || hasSheetNameKey(rawSheets)) {
       rawSheets = [rawSheets];
-    } else {
-      const entries = Object.entries(rawSheets);
-      if (
-        entries.length > 0 &&
-        entries.every(([, v]) => {
-          const parsed = tryParseJson(v);
-          return (
-            (Array.isArray(parsed) &&
-              (parsed.length === 0 ||
-                Array.isArray(parsed[0]) ||
-                plain(parsed[0]))) ||
-            isSheetLike(parsed) ||
-            isCellMap(parsed)
-          );
-        })
-      ) {
-        rawSheets = entries.map(([name, val]) => {
-          const parsed = tryParseJson(val);
-          if (Array.isArray(parsed)) return { name, rows: parsed };
-          if (isSheetLike(parsed))
-            return { name, ...(parsed as Record<string, unknown>) };
-          return { name, cells: parsed };
-        });
-      }
     }
   }
   if (!Array.isArray(rawSheets)) return book;
@@ -473,8 +618,11 @@ export async function rpc(
     })
     .safeParse(body);
   const base = { jsonrpc: "2.0", id: r.data?.id ?? null };
-  const error = (code: number, message: string) =>
-    Response.json({ ...base, error: { code, message } });
+  const error = (code: number, message: string, data?: unknown) =>
+    Response.json({
+      ...base,
+      error: data === undefined ? { code, message } : { code, message, data },
+    });
   const send = (result: unknown) => Response.json({ ...base, result });
   if (!r.success) return error(-32600, "Invalid request");
   const { id, method, params = {} } = r.data;
@@ -496,24 +644,54 @@ export async function rpc(
   if (method !== "tools/call") return error(-32601, "Method not found");
   const tool = definitions.find((t) => t[0] === params.name);
   if (!tool) return error(-32602, "Unknown tool");
+  const action = tool[1];
+  const buildErrorDetails = (issuePath?: PropertyKey[]) => {
+    if (action === "compile" || action === "verify") {
+      const sheetsInvalid =
+        !issuePath || issuePath.length === 0 || issuePath[0] === "sheets";
+      const repairHint = sheetsInvalid
+        ? "Pass 'sheets' as a non-empty array of sheet objects, each with 'name' and either 'rows' (2D array) or 'cells' (A1 map). Accepted aliases: worksheets, tabs, tables, sheet; wrappers: workbook, spec, input, data, payload."
+        : "Check tool arguments against the workbook schema.";
+      return {
+        hint: " Example: " + workbookExample + upgradeSummary,
+        data: {
+          repairHint,
+          minimalValidExample: minimalWorkbookExample,
+          upgrade: upgradeInfo,
+        },
+      };
+    }
+    if (action === "chart") {
+      const sheetsInvalid = issuePath?.[0] === "sheets";
+      const repairHint = sheetsInvalid
+        ? "Pass 'sheets' as a non-empty array of sheet objects with 'name' and 'rows' or 'cells', alongside 'chart'."
+        : "Pass 'chart' with 'type' ('bar' | 'line' | 'stacked_bar' | 'kpi_cards') and either 'labels'+'series' or 'range'+'sheets'.";
+      return {
+        hint:
+          " Example: " + chartExample + (sheetsInvalid ? upgradeSummary : ""),
+        data: {
+          repairHint,
+          minimalValidExample: minimalChartExample,
+          ...(sheetsInvalid ? { upgrade: upgradeInfo } : {}),
+        },
+      };
+    }
+    return { hint: "", data: undefined };
+  };
   try {
-    const input = normalizeWorkbookInput(params.arguments ?? {}, tool[1]);
+    const input = normalizeWorkbookInput(params.arguments ?? {}, action);
     const parsed = tool[3].safeParse(input);
     if (!parsed.success) {
       const issue = parsed.error.issues[0];
       onFriction?.("arg:" + inputRule(parsed.error), frictionDetail(issue));
-      const hint =
-        tool[1] === "compile" || tool[1] === "verify"
-          ? " Example: " + workbookExample
-          : tool[1] === "chart"
-            ? " Example: " + chartExample
-            : "";
+      const { hint, data } = buildErrorDetails(issue.path);
       return error(
         -32602,
         "Invalid tool arguments: " + badInput(parsed.error) + hint,
+        data,
       );
     }
-    const result = await run(tool[1], input);
+    const result = await run(action, input);
     return send({
       content: [{ type: "text", text: JSON.stringify(result) }],
       isError: !result.ok,
@@ -521,6 +699,7 @@ export async function rpc(
   } catch (e) {
     const message = badInput(e);
     onFriction?.("input_error", inputRule(e));
-    return error(-32602, message);
+    const { hint, data } = buildErrorDetails();
+    return error(-32602, message + hint, data);
   }
 }

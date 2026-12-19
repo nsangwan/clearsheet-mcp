@@ -1448,3 +1448,225 @@ it("emits non-duplicated friction keys and actionable custom messages for refine
   }
   expect(JSON.stringify(events)).not.toContain("PrivateSheet");
 });
+
+it("normalizes wrappers, aliases, stringified shapes, and named maps for /mcp sheets", async () => {
+  const validShapes: unknown[] = [
+    // JSON-stringified array, single sheet object, named map, and double-stringified array
+    { sheets: JSON.stringify([{ name: "Revenue", rows: [[5, "=A1*3"]] }]) },
+    { sheets: JSON.stringify({ name: "Revenue", rows: [[5, "=A1*3"]] }) },
+    {
+      sheets: JSON.stringify({
+        Revenue: [[5, "=A1*3"]],
+        Costs: [[2, "=A1*2"]],
+      }),
+    },
+    {
+      sheets: JSON.stringify(
+        JSON.stringify([{ name: "Revenue", rows: [[5, "=A1*3"]] }]),
+      ),
+    },
+    // Single sheet object instead of array
+    { sheets: { name: "Revenue", cells: { A1: 5, B1: "=A1*3" } } },
+    // Named map object with arrays, { cells }, and lowercase sheet name colliding with 'data'
+    {
+      sheets: {
+        Revenue: [["Qty", "Total"], [5, "=A2*3"]],
+        Costs: [["Qty", "Total"], [2, "=A2*2"]],
+      },
+    },
+    {
+      sheets: {
+        Revenue: { cells: { A1: 5, B1: "=A1*3" } },
+        Costs: { cells: { A1: 2, B1: "=A1*2" } },
+      },
+    },
+    {
+      sheets: {
+        data: [[5, "=A1*3"]],
+        summary: [[2, "=A1*2"]],
+      },
+    },
+    // Nested wrappers: input, workbook, data, payload, multi-level, stringified, and array
+    { input: { sheets: [{ name: "Revenue", rows: [[5, "=A1*3"]] }] } },
+    { workbook: { sheets: [{ name: "Revenue", rows: [[5, "=A1*3"]] }] } },
+    { data: { sheets: [{ name: "Revenue", rows: [[5, "=A1*3"]] }] } },
+    { payload: { sheets: [{ name: "Revenue", rows: [[5, "=A1*3"]] }] } },
+    { input: { data: { sheets: [{ name: "Revenue", rows: [[5, "=A1*3"]] }] } } },
+    {
+      payload: JSON.stringify({
+        sheets: [{ name: "Revenue", rows: [[5, "=A1*3"]] }],
+      }),
+    },
+    { input: [{ name: "Revenue", rows: [[5, "=A1*3"]] }] },
+    // Common aliases: tabs, worksheets, tables, sheet
+    { tabs: [{ name: "Revenue", rows: [[5, "=A1*3"]] }] },
+    { tabs: { Revenue: [[5, "=A1*3"]] } },
+    { tabs: JSON.stringify([{ name: "Revenue", rows: [[5, "=A1*3"]] }]) },
+    { worksheets: [{ name: "Revenue", rows: [[5, "=A1*3"]] }] },
+    { tables: [{ name: "Revenue", rows: [[5, "=A1*3"]] }] },
+    { tables: { Revenue: { cells: { A1: 5, B1: "=A1*3" } } } },
+    { sheet: { name: "Revenue", rows: [[5, "=A1*3"]] } },
+  ];
+
+  for (const args of validShapes) {
+    const r = await request(
+      "/mcp",
+      toolCall("verify_spreadsheet_formulas", args),
+    );
+    expect(r.error, JSON.stringify(args)).toBeUndefined();
+    const body = JSON.parse(r.result.content[0].text);
+    expect(body.ok, JSON.stringify(args)).toBe(true);
+    expect(Object.values(body.values), JSON.stringify(args)).toContain(15);
+  }
+
+  // Chart tool also accepts tabs/worksheets aliases and input/payload wrappers
+  const chartRes = await request(
+    "/mcp",
+    toolCall("render_verified_svg_chart", {
+      payload: {
+        chart: { type: "bar", range: "Revenue!A1:B2" },
+        tabs: [
+          {
+            name: "Revenue",
+            rows: [
+              ["Quarter", "Sales"],
+              ["Q1", 15],
+            ],
+          },
+        ],
+      },
+    }),
+  );
+  expect(chartRes.error).toBeUndefined();
+  expect(JSON.parse(chartRes.result.content[0].text).svg).toContain("Sales");
+
+  // Ambiguous aliases or alias alongside sheets must still be rejected
+  for (const ambiguous of [
+    { tabs: [{ name: "S", rows: [[1]] }], tables: [{ name: "S", rows: [[1]] }] },
+    { sheets: [{ name: "S", rows: [[1]] }], tabs: [{ name: "S", rows: [[1]] }] },
+  ]) {
+    const r = await request(
+      "/mcp",
+      toolCall("verify_spreadsheet_formulas", ambiguous),
+    );
+    expect(r.error?.code, JSON.stringify(ambiguous)).toBe(-32602);
+  }
+});
+
+it("blocks prototype-pollution keys and excessive depth/size bounds during MCP normalization", async () => {
+  const pollutionPayloads: unknown[] = [
+    JSON.parse('{"__proto__":{"polluted":true},"sheets":[{"name":"S","rows":[[1]]}]}'),
+    JSON.parse('{"constructor":{"prototype":{"polluted":true}},"sheets":[{"name":"S","rows":[[1]]}]}'),
+    JSON.parse('{"prototype":{"polluted":true},"sheets":[{"name":"S","rows":[[1]]}]}'),
+    JSON.parse('{"sheets":{"__proto__":[[1]]}}'),
+    JSON.parse('{"sheets":{"constructor":[[1]]}}'),
+    JSON.parse('{"sheets":{"prototype":[[1]]}}'),
+    { sheets: '{"__proto__":[[1]]}' },
+    { sheets: '{"constructor":{"cells":{"A1":1}}}' },
+    { sheets: '{"prototype":{"cells":{"A1":1}}}' },
+    {
+      sheets: [
+        { name: "S", cells: [{ cell: "constructor", value: 1 }] },
+      ],
+    },
+    {
+      sheets: [
+        { name: "S", cells: [{ cell: "prototype", value: 1 }] },
+      ],
+    },
+    JSON.parse('{"input":{"constructor":{"polluted":true},"sheets":[{"name":"S","rows":[[1]]}]}}'),
+  ];
+
+  for (const args of pollutionPayloads) {
+    const r = await request(
+      "/mcp",
+      toolCall("verify_spreadsheet_formulas", args),
+    );
+    expect(r.error?.code, JSON.stringify(args)).toBe(-32602);
+    expect(r.error?.message, JSON.stringify(args)).toContain("Forbidden key");
+    expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+  }
+
+  // check_credit_balance also rejects prototype-pollution keys
+  const balancePollute = await request(
+    "/mcp",
+    toolCall(
+      "check_credit_balance",
+      JSON.parse('{"constructor":{"prototype":{"polluted":true}}}'),
+    ),
+  );
+  expect(balancePollute.error?.code).toBe(-32602);
+
+  // Excessive wrapper depth (> 4 wrappers) is rejected
+  const deepWrapper = {
+    input: {
+      payload: {
+        data: {
+          workbook: {
+            spec: { sheets: [{ name: "S", rows: [[1]] }] },
+          },
+        },
+      },
+    },
+  };
+  expect(
+    (await request("/mcp", toolCall("verify_spreadsheet_formulas", deepWrapper)))
+      .error?.code,
+  ).toBe(-32602);
+
+  // Excessive object nesting (> 16 levels) is rejected cleanly by depth cap
+  let nested: Record<string, unknown> = { sheets: [{ name: "S", rows: [[1]] }] };
+  for (let i = 0; i < 20; i++) nested = { input: nested };
+  const deepRes = await request(
+    "/mcp",
+    toolCall("verify_spreadsheet_formulas", nested),
+  );
+  expect(deepRes.error?.code).toBe(-32602);
+  expect(deepRes.error?.message).toContain("maximum depth");
+
+  // Direct normalizeWorkbookInput call rejects oversized (> 512 KB) JSON string
+  const { normalizeWorkbookInput } = await import("../src/mcp");
+  expect(() =>
+    normalizeWorkbookInput({ sheets: "[" + "1,".repeat(260_000) + "1]" }),
+  ).toThrow(/512 KB/);
+});
+
+it("returns actionable -32602 repairHint, minimalValidExample, and Polar upgrade URLs when sheets is invalid", async () => {
+  for (const invalid of [
+    {},
+    { sheets: null },
+    { sheets: "not-valid-json" },
+    { sheets: 42 },
+    { sheets: {} },
+  ]) {
+    const r = await request(
+      "/mcp",
+      toolCall("compile_verified_xlsx", invalid),
+    );
+    expect(r.error?.code, JSON.stringify(invalid)).toBe(-32602);
+    expect(r.error?.message, JSON.stringify(invalid)).toContain("Example:");
+    expect(r.error?.message, JSON.stringify(invalid)).toContain(
+      packs.CS5H.checkoutUrl,
+    );
+    expect(r.error?.message, JSON.stringify(invalid)).toContain(
+      packs.CS2K.checkoutUrl,
+    );
+    expect(r.error?.data?.repairHint).toContain("sheets");
+    expect(r.error?.data?.minimalValidExample).toMatchObject({
+      sheets: [{ name: "Sheet1", rows: expect.any(Array) }],
+    });
+    expect(r.error?.data?.upgrade).toMatchObject({
+      freeCredits: 100,
+      CS5H: packs.CS5H.checkoutUrl,
+      CS2K: packs.CS2K.checkoutUrl,
+    });
+
+    // The returned minimalValidExample must itself be valid and runnable
+    const retry = await request(
+      "/mcp",
+      toolCall("verify_spreadsheet_formulas", r.error.data.minimalValidExample),
+    );
+    expect(retry.error).toBeUndefined();
+    expect(JSON.parse(retry.result.content[0].text).ok).toBe(true);
+  }
+});

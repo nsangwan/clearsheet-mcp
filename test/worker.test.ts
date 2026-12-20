@@ -2,8 +2,10 @@ import { afterEach, expect, it, vi } from "vitest";
 import { env, exports } from "cloudflare:workers";
 import {
   createExecutionContext,
+  runInDurableObject,
   waitOnExecutionContext,
 } from "cloudflare:test";
+import { hash } from "../src/engine/xlsxWriter";
 import worker from "../src/index";
 import { organization_id, packs } from "../src/billing/polar";
 import broken from "../public/broken-formula.json";
@@ -202,8 +204,13 @@ it.each(["CS5H", "CS2K"] as const)(
     const pack = packs[prefix],
       key = crypto.randomUUID(),
       licenseKey = prefix + "-test";
+    const purchase = order(pack.product);
+    const license = crypto.randomUUID();
+    await hook("benefit_grant.created", grant(purchase.id, license));
+    await hook("order.paid", purchase);
     const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
       Response.json({
+        id: license,
         status: "granted",
         organization_id,
         product_id: pack.product,
@@ -232,7 +239,7 @@ it.each([
   { status: "granted", product_id: "wrong" },
   { status: "granted", expires_at: "2000-01-01" },
 ])("rejects invalid Polar response %j", async (data) => {
-  vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json(data));
+  vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json({id:crypto.randomUUID(),...data}));
   expect(
     await post("credits/redeem", { licenseKey: "CS5H-invalid" }),
   ).toMatchObject({ status: 400, error: "INVALID_LICENSE_KEY" });
@@ -589,6 +596,8 @@ it("returns 402 without artifacts at exhaustion and allows free verification", a
       ],
     },
   });
+  expect(r.repairHint).toContain("recover");
+  expect(mcpBody.upgrade.receiptLookup).toContain("/credits/recover");
   expect(mcpBody.message).toContain("/api/v1/credits/redeem");
   expect(
     spy.mock.calls.map(([, init]) => {
@@ -1778,4 +1787,211 @@ it("rejects ambiguous or unsafe single rows and gives a runnable sheet repair", 
   );
   const retry = await call(invalid.error.data.minimalValidExample);
   expect(JSON.parse(retry.result.content[0].text).ok).toBe(true);
+});
+const buyer = "buyer@example.org";
+function order(product: string = packs.CS5H.product) {
+  return {
+    id: crypto.randomUUID(),
+    product_id: product,
+    organization_id,
+    customer: { email: buyer },
+  };
+}
+function grant(order_id: string, license_key_id: string) {
+  return {
+    order_id,
+    benefit: { type: "license_keys", organization_id },
+    properties: { license_key_id },
+    is_granted: true,
+  };
+}
+async function rawHook(
+  method: string,
+  body?: string,
+  headers?: Record<string, string>,
+) {
+  const ctx = createExecutionContext();
+  const response = await worker.fetch(
+    new Request(origin + "/api/webhooks/polar", { method, body, headers }),
+    Object.assign(Object.create(env), { POLAR_WEBHOOK_SECRET: "test-only" }),
+    ctx,
+  );
+  await waitOnExecutionContext(ctx);
+  return response.status;
+}
+async function hook(type: string, data: unknown) {
+  const body = JSON.stringify({ type, data }),
+    enc = new TextEncoder();
+  const key = await crypto.subtle.importKey(
+    "raw",
+    enc.encode("test-only"),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
+  const sig = await crypto.subtle.sign("HMAC", key, enc.encode(body));
+  expect(
+    await rawHook("POST", body, {
+      "x-polar-signature": Buffer.from(sig).toString("hex"),
+    }),
+  ).toBe(200);
+}
+const recover = (orderId: string, key: string, email = buyer) =>
+  post("credits/recover", { orderId, email }, key);
+it("limits webhook bytes before parsing and quietly rejects unsigned submissions", async () => {
+  const spy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response());
+  for (const method of ["GET", "HEAD"]) expect(await rawHook(method)).toBe(405);
+  const body = "é".repeat(128 * 1024);
+  expect(
+    await rawHook("POST", body, {
+      "webhook-signature": " ",
+      "x-ops-telemetry-test": "1",
+    }),
+  ).toBe(401);
+  expect(await rawHook("POST", body + "x")).toBe(413);
+  expect(spy).not.toHaveBeenCalled();
+});
+it("does not reveal order existence, owner or product through receipt failures", async () => {
+  const key = crypto.randomUUID(),
+    purchase = order();
+  const missing = await recover(purchase.id, key);
+  expect(missing).toMatchObject({ status: 400, error: "RECEIPT_UNAVAILABLE" });
+  for (const data of [
+    { ...purchase, product_id: "wrong" },
+    { ...purchase, organization_id: "wrong" },
+    { ...purchase, product: { id: packs.CS2K.product } },
+    { ...purchase, paid: false },
+  ]) {
+    await hook("order.paid", data);
+    expect(await recover(purchase.id, key)).toEqual(missing);
+  }
+  await hook("order.paid", purchase);
+  expect(await recover(purchase.id, key, "wrong@example.com")).toEqual(missing);
+  expect(await recover(purchase.id, key, buyer.toUpperCase())).toMatchObject({
+    creditsAdded: 500,
+  });
+  expect(await recover(purchase.id, crypto.randomUUID())).toEqual(missing);
+});
+it("shares one atomic claim across licenses and receipts and one final credit across REST and MCP", async () => {
+  const purchase = order(),
+    license = crypto.randomUUID(),
+    key = crypto.randomUUID();
+  await hook("order.paid", purchase);
+  await hook("benefit_grant.created", grant(purchase.id, license));
+  vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
+    Response.json({ id: license, organization_id, status: "granted" }),
+  );
+  expect(
+    (await post("credits/redeem", { licenseKey: "CS2K-test" }, key)).status,
+  ).toBe(400);
+  const redeem = () => post("credits/redeem", { licenseKey: "CS5H-test" }, key);
+  const claims = await Promise.all([redeem(), recover(purchase.id, key)]);
+  expect(claims.map((c) => c.creditsAdded).sort()).toEqual([0, 500]);
+  const ledger = env.BILLING_LEDGER.getByName("global-v1"),
+    id = await hash("key:" + key);
+  for (let i = 0; i < 599; i += 25)
+    await Promise.all(
+      Array.from({ length: Math.min(25, 599 - i) }, () => ledger.debit(id)),
+    );
+  const custom = { ...sample, report: false };
+  expect((await post("verify", custom, key)).creditsRemaining).toBe(1);
+  const [rest, mcp] = await Promise.all([
+    post("compile", custom, key),
+    request("/mcp", toolCall("compile_verified_xlsx", custom), key),
+  ]);
+  const results = [rest, JSON.parse(mcp.result.content[0].text)];
+  expect(results.map((r) => r.creditsCharged).sort()).toEqual([0, 1]);
+  expect(results.filter((r) => r.xlsxBase64)).toHaveLength(1);
+  await hook("order.paid", purchase);
+  expect((await redeem()).creditsRemaining).toBe(0);
+});
+it.each(["order.refunded", "benefit_grant.revoked"])(
+  "makes %s terminal before and after payment without touching other packs",
+  async (type) => {
+    const key = crypto.randomUUID(),
+      other = order(packs.CS2K.product);
+    await hook("order.paid", other);
+    await recover(other.id, key);
+    for (const early of [true, false]) {
+      const p = order(),
+        g = grant(p.id, crypto.randomUUID());
+      if (!early) {
+        await hook("order.paid", p);
+        expect((await recover(p.id, key)).creditsRemaining).toBe(2600);
+      }
+      await hook(type, type === "order.refunded" ? p : g);
+      await hook("order.paid", p);
+      await hook("benefit_grant.created", g);
+      expect((await recover(p.id, key)).status).toBe(400);
+      expect(
+        (await post("credits/balance", undefined, key)).creditsRemaining,
+      ).toBe(2100);
+    }
+  },
+);
+it("offers both pack redirects and upgrade metadata throughout MCP", async () => {
+  for (const [name, pack] of Object.entries(packs)) {
+    const r = await worker.fetch(
+      new Request(origin + "/checkout/" + name + "?email=private"),
+      env,
+      createExecutionContext(),
+    );
+    expect(r.status).toBe(307);
+    expect(r.headers.get("Location")).toBe(pack.checkoutUrl);
+  }
+  for (const method of ["initialize", "tools/list", "tools/call"]) {
+    const r = await request("/mcp", {
+      ...toolCall("check_credit_balance", {}),
+      method,
+    });
+    expect(r.result._meta.upgrade).toMatchObject({
+      freeCredits: 100,
+      wiseB2bUrl: expect.stringContaining("Wise"),
+      CS5H: packs.CS5H.checkoutUrl,
+      CS2K: packs.CS2K.checkoutUrl,
+    });
+  }
+  expect(await post("verify", { sheets: [] })).toMatchObject({
+    repairHint: expect.any(String),
+    upgrade: { receiptLookup: expect.stringContaining("recover") },
+  });
+});
+it("excludes runtime validation failures and null balance arguments from mcp_call", async () => {
+  const spy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response());
+  const sheet = { name: "S", rows: [[1]] };
+  for (const call of [
+    toolCall("check_credit_balance", null),
+    toolCall("compile_verified_xlsx", { sheets: [sheet, sheet] }),
+  ]) {
+    const r = await request("/mcp", call, crypto.randomUUID(), {
+      "x-ops-telemetry-test": "1",
+    });
+    expect(r.error.data.upgrade.CS5H).toBe(packs.CS5H.checkoutUrl);
+  }
+  expect(
+    spy.mock.calls.map(([, opts]) => JSON.parse(String(opts?.body)).stage),
+  ).not.toContain("mcp_call");
+});
+it("preserves legacy balances and only honors unclaimed historical keys on replay", async () => {
+  const ledger = env.BILLING_LEDGER.getByName("history");
+  await runInDurableObject(ledger, (_, state) => {
+    state.storage.sql.exec(
+      "INSERT INTO accounts VALUES('buyer',450); INSERT INTO claims VALUES('order:old','order'),('order:unused','order'),('used-key','buyer')",
+    );
+  });
+  for (const [orderId, key] of [
+    ["old", "used-key"],
+    ["unused", "new-key"],
+  ]) {
+    expect(await ledger.paid(orderId, "CS5H", orderId)).toBe(false);
+    expect(await ledger.redeem("buyer", { receipt: orderId })).toBeNull();
+    await ledger.link(orderId, key);
+  }
+  expect(
+    await ledger.redeem("buyer", { license: "used-key", pack: "CS5H" }),
+  ).toBeNull();
+  expect(await ledger.balance("buyer")).toBe(450);
+  expect(
+    await ledger.redeem("buyer", { license: "new-key", pack: "CS5H" }),
+  ).toMatchObject({ creditsAdded: 500, creditsRemaining: 950 });
 });

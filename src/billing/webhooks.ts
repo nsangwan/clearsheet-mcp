@@ -1,3 +1,7 @@
+import { hash } from "../engine/xlsxWriter";
+import { organization_id, packs, receiptProof } from "./polar";
+import type { BillingLedgerDO } from "./ledger-do";
+
 function hexToBytes(hex: string): Uint8Array | null {
   const clean = hex.trim().replace(/^sha256=/i, "");
   if (clean.length % 2 !== 0 || !/^[0-9a-fA-F]+$/.test(clean)) return null;
@@ -149,4 +153,74 @@ async function verifyWithKey(
   }
 
   return false;
+}
+
+export async function fulfill(
+  raw: string,
+  ledger: DurableObjectStub<BillingLedgerDO>,
+) {
+  const { type, data } = JSON.parse(raw) ?? {};
+  if (
+    !data ||
+    [
+      data.organization_id,
+      data.product?.organization_id,
+      data.benefit?.organization_id,
+      data.customer?.organization_id,
+    ].some((org) => org != null && org !== organization_id)
+  )
+    return false;
+  const orderEvent = type === "order.paid" || type === "order.refunded";
+  const order = orderEvent ? data.id : data.order_id;
+  if (typeof order !== "string" || !order || order.length > 128) return false;
+  if (!orderEvent) {
+    // Polar validation returns a license ID, not a product or order ID.
+    // A mapping alone cannot grant credits. Only scoped paid orders can.
+    if (
+      (data.product_id != null &&
+        !Object.values(packs).some((p) => p.product === data.product_id)) ||
+      data.benefit?.type !== "license_keys" ||
+      data.benefit.organization_id !== organization_id
+    )
+      return false;
+    const license = data.properties?.license_key_id;
+    if (
+      type === "benefit_grant.revoked" ||
+      (type === "benefit_grant.updated" && data.is_revoked === true)
+    )
+      await ledger.revoke(order);
+    else if (
+      (type === "benefit_grant.created" || type === "benefit_grant.updated") &&
+      data.is_granted === true &&
+      typeof license === "string" &&
+      license
+    )
+      await ledger.link(order, await hash(license));
+    return false;
+  }
+  const product = data.product_id ?? data.product?.id;
+  const pack = (Object.keys(packs) as (keyof typeof packs)[]).find(
+    (k) => packs[k].product === product,
+  );
+  if (!pack || (data.product?.id != null && data.product.id !== product))
+    return false;
+  if (
+    type === "order.refunded" ||
+    data.refunded_amount > 0 ||
+    data.status === "refunded" ||
+    data.status === "partially_refunded"
+  ) {
+    await ledger.revoke(order);
+    return false;
+  }
+  if (data.paid === false || (data.status && data.status !== "paid"))
+    return false;
+  const email = data.customer?.email;
+  return ledger.paid(
+    order,
+    pack,
+    typeof email === "string" && email
+      ? await receiptProof(order, email)
+      : null,
+  );
 }

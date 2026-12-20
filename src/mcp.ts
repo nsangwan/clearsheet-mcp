@@ -37,7 +37,18 @@ const upgradeSummary =
   packs.CS5H.checkoutUrl +
   " | $29 (2,000 credits, CS2K) " +
   packs.CS2K.checkoutUrl;
-const upgradeInfo = {
+export const upgradeInfo = {
+  webUrl: server.websiteUrl + "/#credits",
+  redeemEndpoint: server.websiteUrl + "/api/v1/credits/redeem",
+  receiptLookup: server.websiteUrl + "/api/v1/credits/recover",
+  recovery:
+    "POST orderId and email as JSON with Authorization: Bearer <private workspace key>. Use the same key for compiles.",
+  wiseB2bUrl:
+    "mailto:nitin@pistacks.com?subject=ClearSheet%20Wise%20B2B%20invoice&body=Company%3A%20%0ABilling%20email%3A%20%0ACredit%20pack%3A%20",
+  compileCostCredits: 1,
+  verifyCostCredits: 0,
+  chartCostCredits: 0,
+  sampleCompileCostCredits: 0,
   freeCredits: 100,
   packs: publicPacks,
   CS5H: packs.CS5H.checkoutUrl,
@@ -304,7 +315,9 @@ function normalizeCellsArray(raw: unknown[]): Record<string, unknown> | null {
 }
 
 function isScalar(value: unknown): boolean {
-  return value === null || ["string", "number", "boolean"].includes(typeof value);
+  return (
+    value === null || ["string", "number", "boolean"].includes(typeof value)
+  );
 }
 
 function parseRows(value: unknown): unknown[] | null {
@@ -381,7 +394,8 @@ function normalizeSheet(raw: unknown): unknown {
   }
   if (Object.hasOwn(next, "rows")) {
     const parsedRows = parseRows(next.rows);
-    if (parsedRows && parsedRows !== next.rows) next = { ...next, rows: parsedRows };
+    if (parsedRows && parsedRows !== next.rows)
+      next = { ...next, rows: parsedRows };
   }
   if (typeof next.cells === "string") {
     const parsedCells = tryParseJson(next.cells);
@@ -647,9 +661,21 @@ export async function rpc(
   const error = (code: number, message: string, data?: unknown) =>
     Response.json({
       ...base,
-      error: data === undefined ? { code, message } : { code, message, data },
+      error: {
+        code,
+        message,
+        data: data ?? {
+          repairHint:
+            "Check the JSON-RPC request and use tools/list for valid tool names and arguments.",
+          upgrade: upgradeInfo,
+        },
+      },
     });
-  const send = (result: unknown) => Response.json({ ...base, result });
+  const send = (result: object) =>
+    Response.json({
+      ...base,
+      result: { ...result, _meta: { upgrade: upgradeInfo } },
+    });
   if (!r.success) return error(-32600, "Invalid request");
   const { id, method, params = {} } = r.data;
   if (id === undefined) return new Response(null, { status: 202 });
@@ -704,7 +730,7 @@ export async function rpc(
         data: {
           repairHint,
           minimalValidExample: minimalChartExample,
-          ...(sheetsInvalid ? { upgrade: upgradeInfo } : {}),
+          upgrade: upgradeInfo,
         },
       };
     }
@@ -712,7 +738,10 @@ export async function rpc(
   };
   let validated = false;
   try {
-    const input = normalizeWorkbookInput(params.arguments ?? {}, action);
+    const input = normalizeWorkbookInput(
+      params.arguments === undefined ? {} : params.arguments,
+      action,
+    );
     const parsed = tool[3].safeParse(input);
     if (!parsed.success) {
       const issue = parsed.error.issues[0];

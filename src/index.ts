@@ -1,6 +1,6 @@
 export { BillingLedgerDO } from "./billing/ledger-do";
-import { validate, packs, publicPacks, organization_id } from "./billing/polar";
-import { verifyWebhookHmac } from "./billing/webhooks";
+import { validate, packs, publicPacks, receiptProof } from "./billing/polar";
+import { fulfill, verifyWebhookHmac } from "./billing/webhooks";
 import { emitOps, OPS_APP, type OpsEventPayload } from "./opsTelemetry";
 import { verify } from "./engine/evaluator";
 import { check, workbook } from "./engine/spec";
@@ -8,6 +8,7 @@ import { render, report } from "./engine/chartRenderer";
 import { hash, writeXlsx } from "./engine/xlsxWriter";
 import {
   rpc,
+  upgradeInfo as upgradeGuide,
   supported,
   manifest,
   serverCard,
@@ -36,11 +37,6 @@ const formulaCodes = new Set([
 const samples = [revenue, close, broken];
 const root = server.websiteUrl;
 const mcpEndpoint = server.remotes[0].url;
-const upgradeGuide = {
-  webUrl: root + "/#credits",
-  redeemEndpoint: root + "/api/v1/credits/redeem",
-  packs: publicPacks,
-};
 const publicConfig = {
   ok: true,
   app: OPS_APP,
@@ -58,6 +54,7 @@ const publicConfig = {
     compile: root + "/api/v1/compile",
     chart: root + "/api/v1/chart",
     balance: root + "/api/v1/credits/balance",
+    recover: upgradeGuide.receiptLookup,
     redeem: root + "/api/v1/credits/redeem",
   },
   pricing: {
@@ -88,6 +85,8 @@ const llmsTxt = [
     "/api/v1/compile",
   "- Render SVG chart (free): POST " + root + "/api/v1/chart",
   "- Check credit balance: GET " + root + "/api/v1/credits/balance",
+  "- Recover a pack with your workspace token, orderId and email: POST " +
+    upgradeGuide.receiptLookup,
   "- Redeem Polar license key: POST " + root + "/api/v1/credits/redeem",
   "",
   "## Pricing & Credits",
@@ -104,16 +103,32 @@ const llmsTxt = [
 ].join("\n");
 const json = (data: unknown, status = 200) =>
   Response.json(data, { status, headers: { "Cache-Control": "no-store" } });
-const failure = (error: string, status = 400) =>
-  json({ ok: false, error, creditsCharged: 0 }, status);
-async function bodyText(req: Request) {
+const failure = (
+  error: string,
+  status = 400,
+  repairHint = "Check the input against the endpoint schema and retry.",
+) =>
+  json(
+    {
+      ok: false,
+      error,
+      creditsCharged: 0,
+      ...([400, 409, 415].includes(status)
+        ? { repairHint, upgrade: upgradeGuide }
+        : {}),
+    },
+    status,
+  );
+class TooLarge extends Error {}
+async function bodyText(req: Request, limit = 512000) {
+  if (Number(req.headers.get("content-length")) > limit) throw new TooLarge();
   const decoder = new TextDecoder();
   let size = 0,
     text = "";
   if (req.body)
     for await (const b of req.body) {
       size += b.byteLength;
-      check(size <= 512000, "Request exceeds 512 KB");
+      if (size > limit) throw new TooLarge();
       text += decoder.decode(b, { stream: true });
     }
   return text + decoder.decode();
@@ -166,10 +181,28 @@ const worker = {
         ].includes(path)
       )
         friction("input_error", inputRule(e));
-      return failure(message);
+      return failure(
+        message,
+        400,
+        path === "/api/v1/compile" || path === "/api/v1/verify"
+          ? "Check the reported field. Send a non-empty sheets array with a name and rows or cells on each sheet. Verify for free before compiling."
+          : undefined,
+      );
     };
     try {
+      if (
+        (path === "/api/webhooks/polar" ||
+          path === "/api/v1/credits/recover") &&
+        method !== "POST"
+      )
+        return new Response(null, { status: 405, headers: { Allow: "POST" } });
       if (method === "GET") {
+        const checkout = /^\/checkout\/(cs5h|cs2k)\/?$/i.exec(path);
+        if (checkout)
+          return Response.redirect(
+            packs[checkout[1].toUpperCase() as keyof typeof packs].checkoutUrl,
+            307,
+          );
         if (path === "/") {
           const page = await env.ASSETS.fetch(new URL("/index.html", url));
           const res = new Response(page.body, page);
@@ -236,7 +269,7 @@ const worker = {
         return failure("Unsupported MCP protocol version");
       const ledger = env.BILLING_LEDGER.getByName("global-v1");
       if (method === "POST" && path === "/api/webhooks/polar") {
-        const rawBody = await bodyText(request);
+        const rawBody = await bodyText(request, 256 * 1024);
         if (
           !env.POLAR_WEBHOOK_SECRET ||
           !(await verifyWebhookHmac({
@@ -247,16 +280,7 @@ const worker = {
           }))
         )
           return failure("Invalid signature", 401);
-        const { type, data } = JSON.parse(rawBody);
-        const productId = data?.product_id ?? data?.product?.id;
-        if (
-          type === "order.paid" &&
-          data?.id &&
-          Object.values(packs).some((p) => p.product === productId) &&
-          (!data.organization_id || data.organization_id === organization_id) &&
-          (await ledger.recordOrder(data.id))
-        )
-          event("checkout_paid");
+        if (await fulfill(rawBody, ledger)) event("checkout_paid");
         return json({ ok: true });
       }
       const token =
@@ -292,11 +316,41 @@ const worker = {
             {
               jsonrpc: "2.0",
               id: null,
-              error: { code: -32700, message: "Parse error" },
+              error: {
+                code: -32700,
+                message: "Parse error",
+                data: {
+                  repairHint: "Send valid JSON-RPC 2.0 JSON.",
+                  upgrade: upgradeGuide,
+                },
+              },
             },
             400,
           );
         return inputFailure(e);
+      }
+      const recoveryHint =
+        "Use your Polar order ID and checkout email at the receipt lookup with the original workspace token. If just purchased, retry after fulfillment.";
+      if (path === "/api/v1/credits/recover") {
+        if (!token) return failure("Private workspace token required", 401);
+        const parsed = z
+          .strictObject({ orderId: z.uuid(), email: z.email().max(254) })
+          .safeParse(body);
+        const result = parsed.success
+          ? await ledger.redeem(id, {
+              receipt: await receiptProof(
+                parsed.data.orderId,
+                parsed.data.email,
+              ),
+            })
+          : null;
+        if (!result || result.conflict)
+          return failure("RECEIPT_UNAVAILABLE", 400, recoveryHint);
+        return json({
+          ok: true,
+          creditsAdded: result.creditsAdded,
+          creditsRemaining: result.creditsRemaining,
+        });
       }
       if (path === "/api/v1/credits/redeem") {
         if (!token)
@@ -305,24 +359,32 @@ const worker = {
           .object({ licenseKey: z.string().trim() })
           .parse(body);
         const license = await validate(licenseKey, env);
-        if (!license) return failure("INVALID_LICENSE_KEY");
+        if (!license) return failure("INVALID_LICENSE_KEY", 400, recoveryHint);
         if (license === "unavailable") return failure("POLAR_UNAVAILABLE", 503);
-        const { conflict, ...result } = await ledger.redeem(
-          id,
-          license.id,
-          license.amount,
-        );
+        const claim = await ledger.redeem(id, {
+          license: license.id,
+          pack: license.pack,
+        });
+        if (!claim) return failure("LICENSE_UNAVAILABLE", 400, recoveryHint);
+        const { conflict, ...result } = claim;
         return conflict
-          ? failure("Already redeemed in another workspace", 409)
+          ? failure("Already redeemed in another workspace", 409, recoveryHint)
           : json({ ok: true, ...result });
       }
       async function run(action: Action, input: unknown) {
-        if (action === "balance")
-          return { ok: true, creditsRemaining: await balance() };
+        if (action === "balance") {
+          const creditsRemaining = await balance();
+          if (path === "/mcp") event("mcp_call");
+          return { ok: true, creditsRemaining };
+        }
         // Compare before schema parsing can normalize or discard any input.
         const sample = samples.some((spec) => isDeepStrictEqual(input, spec));
-        event(sample ? "sample_run" : "real_run");
+        if (path !== "/mcp") event(sample ? "sample_run" : "real_run");
         const result = await execute(action, input, sample);
+        if (path === "/mcp") {
+          event("mcp_call");
+          event(sample ? "sample_run" : "real_run");
+        }
         if (!sample && result.verification?.zeroErrorProof === false) {
           const code = result.verification.errors[0]?.code;
           const rule = !code
@@ -348,6 +410,13 @@ const worker = {
           )
             event("own_data_compile_success");
         }
+        if (!result.ok && !("error" in result))
+          return {
+            ...result,
+            repairHint:
+              "Fix the reported formula or assertion errors, then verify again for free.",
+            upgrade: upgradeGuide,
+          };
         return result;
       }
       async function execute(
@@ -411,6 +480,8 @@ const worker = {
           return {
             ok: false,
             error: "OUT_OF_CREDITS",
+            repairHint:
+              "Redeem a Polar pack or recover an existing receipt with your workspace token, then retry.",
             message:
               "Out of credits. Purchase a Polar credit pack (500 credits for $10 or 2,000 credits for $29) to receive a CS5H- or CS2K- license key, then redeem it at POST " +
               upgradeGuide.redeemEndpoint +
@@ -431,15 +502,7 @@ const worker = {
           htmlReport,
         };
       }
-      if (path === "/mcp")
-        return await rpc(
-          body,
-          (action, input) => {
-            event("mcp_call");
-            return run(action, input);
-          },
-          friction,
-        );
+      if (path === "/mcp") return await rpc(body, run, friction);
       const action = path.replace(/^\/api\/v1\//, "");
       if (action !== "compile" && action !== "verify" && action !== "chart")
         return failure("Not found", 404);
@@ -451,6 +514,7 @@ const worker = {
       );
       return json(result, "error" in result ? 402 : 200);
     } catch (e) {
+      if (e instanceof TooLarge) return failure("Request too large", 413);
       try {
         return inputFailure(e);
       } catch {

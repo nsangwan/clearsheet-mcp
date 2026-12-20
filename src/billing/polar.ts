@@ -61,6 +61,7 @@ export async function validate(key: string, env: Env) {
       expires_at?: string;
     }>();
     if (
+      !l.id ||
       l.status !== "granted" ||
       (l.organization_id != null && l.organization_id !== organization_id) ||
       (benefit_id && l.benefit_id !== benefit_id) ||
@@ -68,8 +69,12 @@ export async function validate(key: string, env: Env) {
       (l.expires_at != null && !(Date.parse(l.expires_at) > Date.now()))
     )
       return null;
-    return { id: await hash(l.id || key.toUpperCase()), amount: pack.credits };
+    return { id: await hash(l.id), pack: prefix };
   } catch {
     return "unavailable";
   }
+}
+
+export function receiptProof(order: string, email: string) {
+  return hash(JSON.stringify([order, email.trim().toLowerCase()]));
 }

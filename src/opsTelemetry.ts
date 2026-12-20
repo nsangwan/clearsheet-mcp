@@ -248,6 +248,13 @@ export async function reportOps(
 ): Promise<void> {
   if (shouldSkipOpsFetch(request)) return;
   try {
+    // Ops builds rule_key as route::rule. Strip legacy prefixes before either sink.
+    if (event.kind === "friction") {
+      const prefix = event.route + "::";
+      let rule = event.rule;
+      while (rule.startsWith(prefix)) rule = rule.slice(prefix.length);
+      event = { ...event, rule };
+    }
     const headers: Record<string, string> = {
       "Content-Type": "application/json",
     };

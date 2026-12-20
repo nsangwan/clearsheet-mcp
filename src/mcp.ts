@@ -303,6 +303,23 @@ function normalizeCellsArray(raw: unknown[]): Record<string, unknown> | null {
   return out;
 }
 
+function isScalar(value: unknown): boolean {
+  return value === null || ["string", "number", "boolean"].includes(typeof value);
+}
+
+function parseRows(value: unknown): unknown[] | null {
+  const parsed = tryParseJson(value);
+  if (Array.isArray(parsed)) {
+    return parsed.length > 0 && parsed.every(isScalar) ? [parsed] : parsed;
+  }
+  // Only treat a single record as a row when it cannot contain nested tables.
+  if (plain(parsed)) {
+    const values = Object.values(parsed);
+    if (values.length > 0 && values.every(isScalar)) return [parsed];
+  }
+  return null;
+}
+
 function normalizeRowObjects(
   rows: unknown[],
   explicitHeaders?: unknown[],
@@ -335,6 +352,10 @@ function normalizeRowObjects(
     }
   }
   if (keys.length === 0) return null;
+  // Bound sparse record expansion before allocating the dense table.
+  if ((records.length + 1) * keys.length > 10_000) {
+    throw new InputError("Row objects expand to more than 10,000 cells");
+  }
   const table: unknown[][] = [keys];
   for (const rec of records) {
     table.push(keys.map((k) => (Object.hasOwn(rec, k) ? rec[k] : null)));
@@ -358,9 +379,9 @@ function normalizeSheet(raw: unknown): unknown {
       }
     }
   }
-  if (typeof next.rows === "string") {
-    const parsedRows = parseArray(next.rows);
-    if (parsedRows) next = { ...next, rows: parsedRows };
+  if (Object.hasOwn(next, "rows")) {
+    const parsedRows = parseRows(next.rows);
+    if (parsedRows && parsedRows !== next.rows) next = { ...next, rows: parsedRows };
   }
   if (typeof next.cells === "string") {
     const parsedCells = tryParseJson(next.cells);
@@ -378,7 +399,7 @@ function normalizeSheet(raw: unknown): unknown {
     );
     if (rowAliases.length === 1) {
       const alias = rowAliases[0];
-      const parsed = parseArray(next[alias]);
+      const parsed = parseRows(next[alias]);
       if (parsed !== null) {
         const { [alias]: _, ...rest } = next;
         next = { ...rest, rows: parsed };
@@ -658,7 +679,7 @@ export async function rpc(
         issuePath?.[0] === "runtime"
           ? "Fix the workbook input error reported in the message and retry."
           : sheetsInvalid
-            ? "Pass 'sheets' as a non-empty array of sheet objects, each with 'name' and either 'rows' (2D array) or 'cells' (A1 map). Accepted aliases: worksheets, tabs, tables, sheet; wrappers: workbook, spec, input, data, payload."
+            ? `Pass a non-empty sheets array. Set ${typeof issuePath?.[1] === "number" ? "sheets." + issuePath[1] : "each sheet"} to an object with a name and rows (2D array) or cells (A1 map). Example: ${workbookExample}`
             : "Check tool arguments against the workbook schema.";
       return {
         hint: " Example: " + workbookExample + upgradeSummary,

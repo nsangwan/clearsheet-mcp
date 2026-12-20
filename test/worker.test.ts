@@ -1699,3 +1699,83 @@ it("returns actionable -32602 repairHint, minimalValidExample, and Polar upgrade
   );
   expect(runtimeErr.error?.data?.repairHint).toContain("workbook input error");
 });
+
+it("sends bare MCP rules even when legacy callers supply route prefixes", async () => {
+  const { reportOps } = await import("../src/opsTelemetry");
+  const spy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response());
+  const req = new Request(origin + "/mcp", {
+    headers: { "x-ops-telemetry-test": "1" },
+  });
+  for (const rule of [
+    "arg:sheets",
+    "/mcp::arg:sheets",
+    "/mcp::/mcp::arg:sheets.0",
+  ]) {
+    await reportOps(
+      {
+        app: "clearsheet-mcp",
+        kind: "friction",
+        route: "/mcp",
+        category: "verifier_fail",
+        rule,
+        message: "invalid_type",
+      },
+      req,
+    );
+  }
+  expect(
+    spy.mock.calls.map(([, init]) => {
+      const { route, rule } = JSON.parse(String(init?.body));
+      return route + "::" + rule;
+    }),
+  ).toEqual(["/mcp::arg:sheets", "/mcp::arg:sheets", "/mcp::arg:sheets.0"]);
+});
+
+it("preserves single rows and records in MCP sheet aliases", async () => {
+  const r = await request(
+    "/mcp",
+    toolCall("verify_spreadsheet_formulas", {
+      sheets: [
+        { title: "Flat", data: [2, "=A1*3", false] },
+        { sheetName: "Record", values: { Item: "Tea", Qty: 0 } },
+        { name: "Json", rows: '{"Label":"Coffee"}' },
+      ],
+    }),
+  );
+  expect(r.error).toBeUndefined();
+  expect(JSON.parse(r.result.content[0].text).values).toMatchObject({
+    "Flat!B1": 6,
+    "Flat!C1": false,
+    "Record!A1": "Item",
+    "Record!A2": "Tea",
+    "Record!B2": 0,
+    "Json!A2": "Coffee",
+  });
+});
+
+it("rejects ambiguous or unsafe single rows and gives a runnable sheet repair", async () => {
+  const call = (args: unknown) =>
+    request("/mcp", toolCall("verify_spreadsheet_formulas", args));
+  for (const sheet of [
+    { name: "Empty" },
+    { name: "S", data: {} },
+    { name: "S", headers: ["Item"], rows: {} },
+    { name: "S", rows: [1, [2]] },
+    { name: "S", data: [1], values: [2] },
+    { name: "S", values: '{"__proto__":1}' },
+    { name: "S", rows: Array.from({ length: 100 }, (_, i) => ({ [i]: i })) },
+  ]) {
+    const r = await call({ sheets: [sheet] });
+    expect(r.error?.code).toBe(-32602);
+    expect(r.error.data.repairHint).toContain("rows");
+  }
+  const invalid = await call({ sheets: [{ title: "Empty" }] });
+  expect(invalid.error.data.repairHint).toContain("sheets.0");
+  expect(invalid.error.message).toContain(packs.CS5H.checkoutUrl);
+  expect(invalid.error.message).toContain(packs.CS2K.checkoutUrl);
+  expect(invalid.error.data.repairHint).toContain(
+    JSON.stringify(invalid.error.data.minimalValidExample),
+  );
+  const retry = await call(invalid.error.data.minimalValidExample);
+  expect(JSON.parse(retry.result.content[0].text).ok).toBe(true);
+});

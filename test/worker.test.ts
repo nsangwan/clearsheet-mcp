@@ -863,7 +863,7 @@ it.each(["REST", "MCP"])(
       { sheets: [] },
       mcp ? [] : ["real_run"],
       {},
-      mcp ? ["arg:sheets", "too_small"] : ["input_error", "sheets"],
+      mcp ? undefined : ["input_error", "sheets"],
     );
     expect(mcp ? invalid.error.code : invalid.status).toBe(mcp ? -32602 : 400);
     const failed = {
@@ -939,19 +939,7 @@ it("returns actionable MCP errors and keeps private fields out of friction", asy
   });
   const sheet = { name: "Private", rows: [[1]] };
   expect((await call({ sheets: [sheet, sheet] })).error.code).toBe(-32602);
-  const events = spy.mock.calls
-    .map(([, init]) => JSON.parse(String(init?.body)))
-    .filter((e) => e.kind === "friction");
-  expect(events.map((e) => e.rule)).toEqual([
-    "arg:sheets.0.name",
-    "arg:sheets.0.cells",
-    "input_error",
-  ]);
-  for (const e of events) {
-    expect(e).toMatchObject({ route: "/mcp", category: "verifier_fail" });
-    expect(e.rule).not.toContain("/mcp::");
-  }
-  expect(JSON.stringify(events)).not.toContain("Private");
+  expect(spy).not.toHaveBeenCalled();
 });
 
 it.each(["spec", "workbook"])(
@@ -1401,7 +1389,7 @@ it("accepts signed Polar order.paid webhook when product id is nested under data
   );
 });
 
-it("emits non-duplicated friction keys and actionable custom messages for refine failures", async () => {
+it("returns actionable refine messages without recording verifier failures", async () => {
   const spy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response());
   const call = (args: unknown) =>
     request("/mcp", toolCall("compile_verified_xlsx", args), undefined, {
@@ -1429,33 +1417,7 @@ it("emits non-duplicated friction keys and actionable custom messages for refine
   );
   expect(dualCell.error.message).toContain('Example: {"sheets":');
 
-  const events = spy.mock.calls
-    .map(([, init]) => JSON.parse(String(init?.body)))
-    .filter((e) => e.kind === "friction");
-  expect(events).toEqual([
-    {
-      app: "clearsheet-mcp",
-      kind: "friction",
-      route: "/mcp",
-      category: "verifier_fail",
-      rule: "arg:sheets.0",
-      message:
-        "Sheet must include 'rows' (2D array) or 'cells' (A1 address map)",
-    },
-    {
-      app: "clearsheet-mcp",
-      kind: "friction",
-      route: "/mcp",
-      category: "verifier_fail",
-      rule: "arg:sheets.0.cells",
-      message: "Cell object must set either 'value' or 'formula', not both",
-    },
-  ]);
-  for (const e of events) {
-    expect(e.rule).not.toContain("::");
-    expect(e.message).not.toBe("custom");
-  }
-  expect(JSON.stringify(events)).not.toContain("PrivateSheet");
+  expect(spy).not.toHaveBeenCalled();
 });
 
 it("normalizes wrappers, aliases, stringified shapes, and named maps for /mcp sheets", async () => {
@@ -1782,9 +1744,7 @@ it("rejects ambiguous or unsafe single rows and gives a runnable sheet repair", 
   expect(invalid.error.data.repairHint).toContain("sheets.0");
   expect(invalid.error.message).toContain(packs.CS5H.checkoutUrl);
   expect(invalid.error.message).toContain(packs.CS2K.checkoutUrl);
-  expect(invalid.error.data.repairHint).toContain(
-    JSON.stringify(invalid.error.data.minimalValidExample),
-  );
+  expect(invalid.error.data.repairHint.length).toBeLessThan(150);
   const retry = await call(invalid.error.data.minimalValidExample);
   expect(JSON.parse(retry.result.content[0].text).ok).toBe(true);
 });
@@ -1931,13 +1891,15 @@ it.each(["order.refunded", "benefit_grant.revoked"])(
 );
 it("offers both pack redirects and upgrade metadata throughout MCP", async () => {
   for (const [name, pack] of Object.entries(packs)) {
-    const r = await worker.fetch(
-      new Request(origin + "/checkout/" + name + "?email=private"),
-      env,
-      createExecutionContext(),
-    );
-    expect(r.status).toBe(307);
-    expect(r.headers.get("Location")).toBe(pack.checkoutUrl);
+    for (const prefix of ["/checkout/", "/api/checkout/"]) {
+      const r = await worker.fetch(
+        new Request(origin + prefix + name + "?email=private"),
+        env,
+        createExecutionContext(),
+      );
+      expect(r.status).toBe(307);
+      expect(r.headers.get("Location")).toBe(pack.checkoutUrl);
+    }
   }
   for (const method of ["initialize", "tools/list", "tools/call"]) {
     const r = await request("/mcp", {
@@ -1994,4 +1956,64 @@ it("preserves legacy balances and only honors unclaimed historical keys on repla
   expect(
     await ledger.redeem("buyer", { license: "new-key", pack: "CS5H" }),
   ).toMatchObject({ creditsAdded: 500, creditsRemaining: 950 });
+});
+
+it("recognizes flat named tables and explicit single records without losing values", async () => {
+  for (const args of [
+    { sheets: { Sales: [0, false, "=A1+3"] } },
+    { sheets: ['{"Sales":[[0,false,"=A1+3"]]}'] },
+    { name: "Sales", records: { Qty: 0, Sold: false, Total: "=A2+3" } },
+  ]) {
+    const r = await request("/mcp", toolCall("verify_workbook_spec", args));
+    const row = "records" in args ? 2 : 1;
+    expect(JSON.parse(r.result.content[0].text).values).toMatchObject({
+      ["Sales!A" + row]: 0,
+      ["Sales!B" + row]: false,
+      ["Sales!C" + row]: 3,
+    });
+  }
+});
+
+it("repairs invalid MCP sheets before telemetry or billing", async () => {
+  const spy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response());
+  const key = crypto.randomUUID();
+  for (const sheets of [
+    undefined,
+    null,
+    "bad",
+    {},
+    [],
+    [null],
+    ["Private"],
+    [{ name: "S", rows: [] }],
+    { name: ["Private"] },
+    { sheets: ["Private"] },
+    [{ spec: [1] }],
+    [{ name: "S", cells: {} }],
+    [{ Sales: { name: "Other", rows: [[1]] } }],
+    ['{"Sales":{"constructor":[1]}}'],
+    Array(33).fill({ Sales: [1] }),
+  ]) {
+    const r = await request(
+      "/mcp",
+      toolCall("compile_verified_xlsx", { sheets }),
+      key,
+      {
+        "x-ops-telemetry-test": "1",
+      },
+    );
+    expect(r.error?.code, JSON.stringify(sheets)).toBe(-32602);
+    expect(r.error.data._meta.upgrade).toMatchObject({
+      wiseB2bUrl: expect.stringContaining("Wise"),
+      packs: [
+        { id: "CS5H", priceUsd: 10, checkoutUrl: packs.CS5H.checkoutUrl },
+        { id: "CS2K", priceUsd: 29, checkoutUrl: packs.CS2K.checkoutUrl },
+      ],
+    });
+    expect(r.error.data.minimalValidExample.sheets).toHaveLength(1);
+  }
+  expect(spy).not.toHaveBeenCalled();
+  expect((await post("credits/balance", undefined, key)).creditsRemaining).toBe(
+    100,
+  );
 });

@@ -197,7 +197,7 @@ const worker = {
       )
         return new Response(null, { status: 405, headers: { Allow: "POST" } });
       if (method === "GET") {
-        const checkout = /^\/checkout\/(cs5h|cs2k)\/?$/i.exec(path);
+        const checkout = /^\/(?:api\/)?checkout\/(cs5h|cs2k)\/?$/i.exec(path);
         if (checkout)
           return Response.redirect(
             packs[checkout[1].toUpperCase() as keyof typeof packs].checkoutUrl,
@@ -502,7 +502,7 @@ const worker = {
           htmlReport,
         };
       }
-      if (path === "/mcp") return await rpc(body, run, friction);
+      if (path === "/mcp") return await rpc(body, run);
       const action = path.replace(/^\/api\/v1\//, "");
       if (action !== "compile" && action !== "verify" && action !== "chart")
         return failure("Not found", 404);

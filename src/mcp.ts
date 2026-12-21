@@ -144,10 +144,6 @@ function extractCustomMessage(issue: z.core.$ZodIssue): string | null {
   return null;
 }
 
-function frictionDetail(issue: z.core.$ZodIssue): string {
-  return extractCustomMessage(issue) ?? issue.code;
-}
-
 export function badInput(e: unknown) {
   if (e instanceof z.ZodError)
     return e.issues
@@ -376,8 +372,25 @@ function normalizeRowObjects(
   return table;
 }
 
+function normalizeSheets(sheets: unknown[]) {
+  if (sheets.length > 32) throw new InputError("At most 32 sheets allowed");
+  return sheets.map(normalizeSheet);
+}
+
 function normalizeSheet(raw: unknown): unknown {
-  const sheet = tryParseJson(raw);
+  let sheet = tryParseJson(raw);
+  // Some clients submit a list of one-entry named tables.
+  if (plain(sheet)) {
+    const keys = Object.keys(sheet);
+    const key = keys[0];
+    if (
+      keys.length === 1 &&
+      isTableName(key) &&
+      isNamedSheetValue(sheet[key])
+    ) {
+      sheet = namedSheet(key, sheet[key]);
+    }
+  }
   if (!plain(sheet)) return sheet;
   let next: Record<string, unknown> = sheet;
   if (next.name === undefined) {
@@ -479,11 +492,36 @@ function isSheetArray(value: unknown): value is unknown[] {
   );
 }
 
-function isNamedSheetValue(value: unknown): boolean {
+// Malformed fields and wrappers must not become billable table names.
+function isTableName(key: string) {
+  return (
+    !KNOWN_SHEET_KEYS.has(key) &&
+    !WRAPPER_KEYS.has(key) &&
+    !workbookTopKeys.has(key) &&
+    key !== "sheets" &&
+    !SHEET_ALIASES.some((alias) => alias === key)
+  );
+}
+
+function namedSheet(name: string, value: unknown) {
+  const parsed = tryParseJson(value);
+  if (Array.isArray(parsed)) return { name, rows: parsed };
+  if (isSheetLike(parsed)) {
+    if (Object.hasOwn(parsed, "name") && parsed.name !== name)
+      throw new InputError("Sheet name conflicts with map key");
+    return { name, ...parsed };
+  }
+  return { name, cells: parsed };
+}
+
+function isNamedSheetValue(value: unknown, allowFlat = true): boolean {
   const parsed = tryParseJson(value);
   return (
     (Array.isArray(parsed) &&
-      (parsed.length === 0 || Array.isArray(parsed[0]) || plain(parsed[0]))) ||
+      (parsed.length === 0 ||
+        (allowFlat && parsed.every(isScalar)) ||
+        Array.isArray(parsed[0]) ||
+        plain(parsed[0]))) ||
     isSheetLike(parsed) ||
     isCellMap(parsed)
   );
@@ -542,7 +580,7 @@ export function normalizeWorkbookInput(
   if (action === "balance") return input;
   const top = tryParseJson(input);
   if (action !== "chart" && isSheetArray(top)) {
-    return { sheets: top.map(normalizeSheet) };
+    return { sheets: normalizeSheets(top) };
   }
   if (!plain(top)) return top;
   let book: Record<string, unknown> = unwrapNestedWorkbook(top, action);
@@ -583,7 +621,13 @@ export function normalizeWorkbookInput(
       const alias = sheetAliases[0];
       const { [alias]: aliasValue, ...rest } = book;
       book = { ...rest, sheets: aliasValue };
-    } else if (sheetAliases.length === 0 && isSheetLike(book)) {
+    } else if (
+      sheetAliases.length === 0 &&
+      (isSheetLike(book) ||
+        ["rows", "records", "values"].some(
+          (key) => parseRows(book[key]) !== null,
+        ))
+    ) {
       const wb: Record<string, unknown> = Object.create(null);
       const singleSheet: Record<string, unknown> = Object.create(null);
       for (const [k, v] of Object.entries(book)) {
@@ -609,23 +653,24 @@ export function normalizeWorkbookInput(
   }
   if (plain(rawSheets)) {
     const entries = Object.entries(rawSheets);
-    const hasNonSheetKey = entries.some(([k]) => !KNOWN_SHEET_KEYS.has(k));
     const looksLikeNamedMap =
-      entries.length > 0 && entries.every(([, v]) => isNamedSheetValue(v));
-    if (looksLikeNamedMap && (hasNonSheetKey || !isSheetLike(rawSheets))) {
-      rawSheets = entries.map(([name, val]) => {
-        const parsed = tryParseJson(val);
-        if (Array.isArray(parsed)) return { name, rows: parsed };
-        if (isSheetLike(parsed))
-          return { name, ...(parsed as Record<string, unknown>) };
-        return { name, cells: parsed };
-      });
+      entries.length > 0 &&
+      entries.length <= 32 &&
+      entries.every(([key, value]) =>
+        isNamedSheetValue(value, isTableName(key)),
+      );
+    if (
+      looksLikeNamedMap &&
+      (entries.some(([key]) => !KNOWN_SHEET_KEYS.has(key)) ||
+        !isSheetLike(rawSheets))
+    ) {
+      rawSheets = entries.map(([name, val]) => namedSheet(name, val));
     } else if (isSheetLike(rawSheets) || hasSheetNameKey(rawSheets)) {
       rawSheets = [rawSheets];
     }
   }
   if (!Array.isArray(rawSheets)) return book;
-  const sheets = rawSheets.map(normalizeSheet);
+  const sheets = normalizeSheets(rawSheets);
   return { ...book, sheets };
 }
 
@@ -647,7 +692,6 @@ export const supported = [
 export async function rpc(
   body: unknown,
   run: (action: Action, input: unknown) => Promise<{ ok: boolean }>,
-  onFriction?: (rule: string, detail: string) => void,
 ) {
   const r = z
     .object({
@@ -705,12 +749,13 @@ export async function rpc(
         issuePath?.[0] === "runtime"
           ? "Fix the workbook input error reported in the message and retry."
           : sheetsInvalid
-            ? `Pass a non-empty sheets array. Set ${typeof issuePath?.[1] === "number" ? "sheets." + issuePath[1] : "each sheet"} to an object with a name and rows (2D array) or cells (A1 map). Example: ${workbookExample}`
+            ? `Pass a non-empty sheets array. Set ${typeof issuePath?.[1] === "number" ? "sheets." + issuePath[1] : "each sheet"} to an object with a name and rows (2D array) or cells (A1 map).`
             : "Check tool arguments against the workbook schema.";
       return {
         hint: " Example: " + workbookExample + upgradeSummary,
         data: {
           repairHint,
+          _meta: { upgrade: upgradeInfo },
           minimalValidExample: minimalWorkbookExample,
           upgrade: upgradeInfo,
         },
@@ -729,6 +774,7 @@ export async function rpc(
           " Example: " + chartExample + (sheetsInvalid ? upgradeSummary : ""),
         data: {
           repairHint,
+          _meta: { upgrade: upgradeInfo },
           minimalValidExample: minimalChartExample,
           upgrade: upgradeInfo,
         },
@@ -745,13 +791,24 @@ export async function rpc(
     const parsed = tool[3].safeParse(input);
     if (!parsed.success) {
       const issue = parsed.error.issues[0];
-      onFriction?.("arg:" + inputRule(parsed.error), frictionDetail(issue));
       const { hint, data } = buildErrorDetails(issue.path);
       return error(
         -32602,
         "Invalid tool arguments: " + badInput(parsed.error) + hint,
         data,
       );
+    }
+    // Only executed tools contribute to the funnel or verifier telemetry.
+    if ("sheets" in parsed.data && parsed.data.sheets) {
+      const empty = parsed.data.sheets.findIndex(
+        (sheet) =>
+          !sheet.rows?.some((row) => row.length) &&
+          !Object.keys(sheet.cells ?? {}).length,
+      );
+      if (empty >= 0) {
+        const { hint, data } = buildErrorDetails(["sheets", empty]);
+        return error(-32602, "Empty worksheet at sheets." + empty + hint, data);
+      }
     }
     validated = true;
     const result = await run(action, input);
@@ -761,7 +818,6 @@ export async function rpc(
     });
   } catch (e) {
     const message = badInput(e);
-    onFriction?.("input_error", inputRule(e));
     const { hint, data } = buildErrorDetails(
       validated ? ["runtime"] : undefined,
     );

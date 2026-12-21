@@ -135,7 +135,11 @@ async function bodyText(req: Request, limit = 512000) {
 }
 const worker = {
   async fetch(request, env, ctx): Promise<Response> {
-    if (request.method === "HEAD") {
+    const url = new URL(request.url),
+      path = url.pathname,
+      method = request.method;
+    const checkout = /^\/(api\/)?checkout\/(cs5h|cs2k)\/?$/i.exec(path);
+    if (method === "HEAD" && !checkout) {
       const get = await worker.fetch(
         new Request(request, { method: "GET" }),
         env,
@@ -143,9 +147,6 @@ const worker = {
       );
       return new Response(null, get);
     }
-    const url = new URL(request.url),
-      path = url.pathname,
-      method = request.method;
     const event = (
       stage: Extract<OpsEventPayload, { kind: "funnel" }>["stage"],
     ) =>
@@ -196,13 +197,60 @@ const worker = {
         method !== "POST"
       )
         return new Response(null, { status: 405, headers: { Allow: "POST" } });
-      if (method === "GET") {
-        const checkout = /^\/(?:api\/)?checkout\/(cs5h|cs2k)\/?$/i.exec(path);
-        if (checkout)
-          return Response.redirect(
-            packs[checkout[1].toUpperCase() as keyof typeof packs].checkoutUrl,
-            307,
+      if (checkout) {
+        if (method !== "GET" && method !== "HEAD")
+          return new Response(null, {
+            status: 405,
+            headers: { Allow: "GET, HEAD" },
+          });
+        const id = checkout[2].toUpperCase() as keyof typeof packs;
+        const pack = packs[id];
+        if (
+          method === "GET" &&
+          !/prefetch/i.test(
+            [
+              request.headers.get("purpose"),
+              request.headers.get("sec-purpose"),
+            ].join(" "),
+          )
+        )
+          event("upgrade_click");
+        if (
+          /^https:\/\/buy\.polar\.sh\/polar_cl_[a-zA-Z0-9]+$/.test(
+            pack.polarUrl,
+          )
+        )
+          return new Response(null, {
+            status: 307,
+            headers: { Location: pack.polarUrl, "Cache-Control": "no-store" },
+          });
+        const invoice = upgradeGuide.wiseB2bUrl + id;
+        if (checkout[1] && method === "HEAD")
+          return new Response(null, { status: 503 });
+        if (checkout[1])
+          return json(
+            { ok: false, error: "Checkout unavailable", wiseB2bUrl: invoice },
+            503,
           );
+        return new Response(
+          method === "HEAD"
+            ? null
+            : `<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ClearSheet credit packs</title><link rel="stylesheet" href="/style.css">
+<main><h1>ClearSheet credit packs</h1>
+<p>Card checkout is unavailable. Businesses can pay by Wise for ${pack.credits.toLocaleString("en-US")} credits ($${pack.priceUsd}).</p>
+<p><a class="download primary" href="${invoice.replaceAll("&", "&amp;")}">Request a Wise invoice</a></p>
+<a href="/#credits">Return to credit packs</a></main></html>`,
+          {
+            headers: {
+              "Content-Type": "text/html; charset=utf-8",
+              "Cache-Control": "no-store",
+            },
+          },
+        );
+      }
+      if (method === "GET") {
         if (path === "/") {
           const page = await env.ASSETS.fetch(new URL("/index.html", url));
           const res = new Response(page.body, page);

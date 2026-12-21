@@ -125,29 +125,17 @@ function runSummary(result) {
         result.creditsRemaining +
         " remaining";
   if (result.creditsRemaining != null) banner.append(cost);
-  if (
-    !result.xlsxBase64 &&
-    result.error !== "OUT_OF_CREDITS" &&
-    result.creditsRemaining !== 0
-  )
-    return;
+  if (result.error === "OUT_OF_CREDITS") banner.append(packLinks());
+}
+function packLinks() {
   const links = document.createElement("div");
   links.className = "run-links";
-  if (result.xlsxBase64)
-    links.textContent = "Need more volume or team MCP credits?";
   for (const pack of document.querySelectorAll("#credits .packs a")) {
     const link = pack.cloneNode(true);
-    link.dataset.opsContext = pack.dataset.opsContext.replace(
-      "credits:",
-      "post_run:",
-    );
+    if (!links.children.length) link.prepend("Buy ");
     links.append(link);
   }
-  const connect = document.createElement("a");
-  connect.href = "#connect";
-  connect.textContent = "Connect MCP";
-  links.append(connect);
-  banner.append(links);
+  return links;
 }
 function previewTable(sheet, values) {
   const rows = sheet.rows ?? sheet.data;
@@ -269,9 +257,20 @@ async function run(action, autoDownload = false) {
     if (verified && action === "verify") {
       $("#convert").className = "";
       verifiedSample = r.isSample ?? isSample;
-      updateCompileLabel(verifiedSample);
       $("#compile").hidden = true;
-      statusBar.append(compileDownload);
+      if (!verifiedSample && r.creditsRemaining === 0) {
+        awaitingCredits = true;
+        const redeem = document.createElement("a");
+        redeem.href = "#credits";
+        redeem.textContent = "Out of credits. Redeem a license to download.";
+        const notice = document.createElement("span");
+        notice.setAttribute("role", "alert");
+        notice.append(redeem);
+        statusBar.append(notice);
+      } else {
+        updateCompileLabel(verifiedSample);
+        statusBar.append(compileDownload);
+      }
     }
     if (r.xlsxBase64) {
       $("#compile").hidden = true;
@@ -308,13 +307,7 @@ async function run(action, autoDownload = false) {
       img.alt = "Rendered chart " + (i + 1);
     });
     if (r.htmlReport) download(r.htmlReport, "text/html", "Report.html");
-    if (r.xlsxBase64) {
-      const upgrade = document.createElement("a");
-      upgrade.href = "#credits";
-      upgrade.className = "status-upgrade";
-      upgrade.textContent = "Buy credits ($10 / $29)";
-      statusBar.append(upgrade);
-    }
+    if (verified) statusBar.append(packLinks());
 
     if (v.checksumSha256) show("pre", "SHA-256 " + v.checksumSha256);
   } catch (e) {
@@ -422,10 +415,11 @@ function previewImport() {
     importError.textContent = error.message;
   }
 }
-paste.oninput =
-  $("#sheet-name").oninput =
-  $("#totals").onchange =
-    previewImport;
+paste.oninput = () => {
+  $("#filename").textContent = "";
+  previewImport();
+};
+$("#sheet-name").oninput = $("#totals").onchange = previewImport;
 file.onchange = () => readFile(file.files[0]);
 paste.ondragover = (event) => event.preventDefault();
 paste.ondrop = (event) => {
@@ -441,9 +435,11 @@ async function readFile(selected) {
   try {
     if (selected.size > 512000) throw new Error("Choose a file under 512 KB.");
     paste.value = await selected.text();
+    $("#filename").textContent = selected.name;
     previewImport();
   } catch (error) {
     paste.value = "";
+    $("#filename").textContent = "";
     previewImport();
     importError.textContent = error.message;
   } finally {
@@ -586,6 +582,7 @@ $("#credits form").onsubmit = async (e) => {
       ? "Added " + r.creditsAdded + " credits."
       : "Already redeemed.";
     $("#credits input").value = "";
+    localStorage.setItem("creditsUpdated", crypto.randomUUID());
     if (remaining > 0 && awaitingCredits) {
       await run("verify");
     }
@@ -593,7 +590,24 @@ $("#credits form").onsubmit = async (e) => {
     $("#message").textContent = e.message;
   }
 };
+// Checkout opens in another tab. Recheck this workspace before restoring download.
+globalThis.addEventListener?.("storage", async (event) => {
+  if (event.key !== "creditsUpdated" || running) return;
+  const balance = await api("credits/balance").catch(() => null);
+  if (running || !balance?.ok || balance.creditsRemaining == null) return;
+  remaining = balance.creditsRemaining;
+  $("#balance").textContent = remaining;
+  updateCompileLabel(verifiedSample);
+  if (remaining > 0 && awaitingCredits) await run("verify");
+});
 api("credits/balance").catch(() => {
   if (remaining == null) $("#balance").textContent = "—";
 });
 loadSample("sample", true);
+// Polar's return URL guides redemption. Only the ledger can grant credits.
+const returned = new URLSearchParams(globalThis.location?.search);
+if (returned.get("checkout") === "success" && returned.get("checkout_id")) {
+  $("#message").textContent =
+    "Enter the license key from your Polar email to add credits to this workspace.";
+  $("#credits input").focus();
+}

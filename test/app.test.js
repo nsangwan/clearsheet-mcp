@@ -30,6 +30,7 @@ async function openApp(
     disabled: false,
     children: [],
     click: vi.fn(),
+    focus: vi.fn(),
     setAttribute(name, value) {
       this[name] = value;
     },
@@ -52,9 +53,9 @@ async function openApp(
     },
   });
   const packs = ["cs5h", "cs2k"].map((pack) => ({
-    dataset: { opsContext: "credits:" + pack, opsStage: "upgrade_click" },
+    href: "/checkout/" + pack.toUpperCase(),
     cloneNode() {
-      return { dataset: { ...this.dataset } };
+      return { href: this.href, prepend: vi.fn() };
     },
   }));
   const nodes = {};
@@ -217,6 +218,7 @@ it("updates totals for pasted data, checkbox changes and uploaded files", async 
   $("#totals").checked = true;
   $("#file").files = [new File(["ZIP\tRevenue\n07030\t8"], "sales.tsv")];
   await $("#file").onchange();
+  expect($("#filename").textContent).toBe("sales.tsv");
   expect($("#import-preview").textContent).toBe("Will sum Revenue");
 });
 
@@ -297,16 +299,10 @@ it("offers both tracked packs when a verified workbook has no credits left", asy
   const [heading, cost, links] = $("#output").children[0].children;
   expect(heading.textContent).toBe("7 formulas · 0 errors");
   expect(cost.textContent).toBe("0 credits charged · 0 remaining");
-  const [small, large, connect] = links.children;
-  expect(small.dataset).toMatchObject({
-    opsStage: "upgrade_click",
-    opsContext: "post_run:cs5h",
-  });
-  expect(large.dataset).toMatchObject({
-    opsStage: "upgrade_click",
-    opsContext: "post_run:cs2k",
-  });
-  expect(connect.href).toBe("#connect");
+  expect(links.children.map((link) => link.href)).toEqual([
+    "/checkout/CS5H",
+    "/checkout/CS2K",
+  ]);
 });
 
 it("imports, verifies for free and downloads one charged workbook with own-data telemetry", async () => {
@@ -456,8 +452,8 @@ it("recovers from a CSV compile 402 without retrying a paid action after redempt
     alert.children
       .at(-1)
       .children.slice(0, 2)
-      .map((link) => link.dataset.opsContext),
-  ).toEqual(["post_run:cs5h", "post_run:cs2k"]);
+      .map((link) => link.href),
+  ).toEqual(["/checkout/CS5H", "/checkout/CS2K"]);
   expect($("#status").children[0].href).toBe("#credits");
   request.mockResolvedValueOnce(
     Response.json({ creditsAdded: 500, creditsRemaining: 500 }),
@@ -488,8 +484,10 @@ it("adds a credit pack link next to the workbook download and toggles workspace 
   );
   await $("#compile").onclick();
   expect($("#status").children[0].download).toBe("Workbook.xlsx");
-  expect($("#status").children[1].href).toBe("#credits");
-  expect($("#status").children[1].textContent).toContain("$10 / $29");
+  expect($("#status").children[1].children.map((link) => link.href)).toEqual([
+    "/checkout/CS5H",
+    "/checkout/CS2K",
+  ]);
 
   $("#include-key").checked = true;
   $("#include-key").onchange();
@@ -502,4 +500,70 @@ it("adds a credit pack link next to the workbook download and toggles workspace 
   expect($("#cursor-snippet").textContent).not.toContain("Authorization");
   expect($("#claude-code-snippet").textContent).not.toContain("--header");
   expect($("#rest-snippet").textContent).not.toContain("Authorization");
+});
+
+it("offers tracked packs after free verification", async () => {
+  const { $ } = await openApp(() => Response.json(sample));
+  await $("#sample").onclick();
+  expect($("#status").children[1].children.map((link) => link.href)).toEqual([
+    "/checkout/CS5H",
+    "/checkout/CS2K",
+  ]);
+});
+
+it("guides Polar returns to redemption without granting credits", async () => {
+  vi.stubGlobal("location", { search: "?checkout=success&checkout_id=test" });
+  const { $, request } = await openApp(() => Response.json(sample));
+  expect($("#credits input").focus).toHaveBeenCalled();
+  expect($("#message").textContent).toContain("license key");
+  expect(request).not.toHaveBeenCalled();
+});
+
+it("keeps the preview and offers credits instead of a doomed compile at zero balance", async () => {
+  const { $ } = await openApp(
+    () => Response.json(sample),
+    () =>
+      Response.json({
+        ok: true,
+        isSample: false,
+        creditsRemaining: 0,
+        verification: { formulaCount: 0, errors: [], assertions: [] },
+      }),
+  );
+  await $("#verify").onclick();
+  expect($("#status").children[0].children[0].href).toBe("#credits");
+  expect($("#status").children[1].children[0].href).toBe("/checkout/CS5H");
+});
+
+it("restores download after redemption in another tab without charging", async () => {
+  let refresh;
+  vi.stubGlobal("addEventListener", (type, listener) => {
+    if (type === "storage") refresh = listener;
+  });
+  const { $, request } = await openApp(() => Response.json(sample));
+  request.mockResolvedValueOnce(
+    Response.json(
+      { ok: false, error: "OUT_OF_CREDITS", creditsRemaining: 0 },
+      { status: 402 },
+    ),
+  );
+  await $("#compile").onclick();
+  const fetch = vi
+    .fn()
+    .mockResolvedValueOnce(Response.json({ ok: true, creditsRemaining: 500 }))
+    .mockResolvedValueOnce(
+      Response.json({
+        ok: true,
+        isSample: false,
+        creditsRemaining: 500,
+        verification: { errors: [], assertions: [], formulaCount: 1 },
+      }),
+    );
+  vi.stubGlobal("fetch", fetch);
+  await refresh({ key: "creditsUpdated" });
+  expect(fetch.mock.calls.map(([path]) => path)).toEqual([
+    "/api/v1/credits/balance",
+    "/api/v1/verify",
+  ]);
+  expect($("#status").children[0].textContent).toContain("500 remaining");
 });

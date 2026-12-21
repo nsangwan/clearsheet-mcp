@@ -271,10 +271,15 @@ export async function reportOps(
     const ref = referrer ? sanitizeRequestUrl(referrer) : null;
     if (ref) headers["Referer"] = ref;
 
+    // A signed, newly funded order represents a buyer regardless of the webhook user agent.
+    const payload =
+      event.kind === "funnel" && event.stage === "checkout_paid"
+        ? { ...event, isBot: false }
+        : event;
     const opsTask = fetch(OPS_INGEST_URL, {
       method: "POST",
       headers,
-      body: JSON.stringify(ref ? { ...event, referrer: ref } : event),
+      body: JSON.stringify(ref ? { ...payload, referrer: ref } : payload),
     }).catch(() => {});
 
     const sentryTask = reportSentryEvent(event, request).catch(() => {});

@@ -75,12 +75,16 @@
                   rows="3"
                   placeholder="Item,Amount&#10;Coffee,12&#10;Tea,8"
                 ></textarea>
-                <input
-                  id="file"
-                  type="file"
-                  accept=".csv,.tsv"
-                  aria-label="Choose CSV or TSV file"
-                />
+                <label class="file-picker">
+                  <span>Choose CSV or TSV</span>
+                  <span id="filename"></span>
+                  <input
+                    id="file"
+                    type="file"
+                    accept=".csv,.tsv"
+                    aria-label="Choose CSV or TSV file"
+                  />
+                </label>
                 <label class="sheet-name"
                   >Sheet name
                   <input id="sheet-name" value="Data" maxlength="31"
@@ -228,26 +232,14 @@ Verify a workbook to see its values.</pre>
             work in both this workbench and your MCP client.
           </p>
           <div class="packs">
-            <a
-              href="https://buy.polar.sh/polar_cl_nQPtlPd2Yfnh5jXgud3w40IdkbroAqFWbrcL22pDYzD"
-              data-ops-upgrade
-              data-ops-stage="upgrade_click"
-              data-ops-context="credits:cs5h"
-              target="_blank"
-              rel="noopener noreferrer"
+            <a href="/checkout/CS5H" target="_blank" rel="noopener noreferrer"
               ><span class="pack-meta"
                 ><span>500 credits</span
                 ><small class="pack-note"
                   >$0.02 / workbook · Never expires</small
                 ></span
               ><strong>$10 ↗</strong></a
-            ><a
-              href="https://buy.polar.sh/polar_cl_ebjKwyJwdeOWCcf34TpxpDx8QL5cjC9p0Hezs2kQp1J"
-              data-ops-upgrade
-              data-ops-stage="upgrade_click"
-              data-ops-context="credits:cs2k"
-              target="_blank"
-              rel="noopener noreferrer"
+            ><a href="/checkout/CS2K" target="_blank" rel="noopener noreferrer"
               ><span class="pack-meta"
                 ><span>2,000 credits</span
                 ><small class="pack-note"
@@ -277,7 +269,8 @@ Verify a workbook to see its values.</pre>
         <h2>MCP and API setup</h2>
         <div>
           <p>
-            Connect any MCP client to <code>https://clearsheet.pistacks.com/mcp</code>
+            Connect any MCP client to
+            <code>https://clearsheet.pistacks.com/mcp</code>
             — includes 100 free compiles, with formula verification always free.
           </p>
           <label class="include-key"

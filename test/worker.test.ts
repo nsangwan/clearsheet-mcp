@@ -282,14 +282,12 @@ it("links each credit pack to its tracking context and lists agent integrations"
     'footer a[href="https://registry.modelcontextprotocol.io/v0.1/servers/io.github.nsangwan%2Fclearsheet-mcp/versions/latest"]',
     'footer a[href="https://pistacks.com"]',
   ];
-  for (const [pack, id] of Object.entries({
-    cs5h: "nQPtlPd2Yfnh5jXgud3w40IdkbroAqFWbrcL22pDYzD",
-    cs2k: "ebjKwyJwdeOWCcf34TpxpDx8QL5cjC9p0Hezs2kQp1J",
-  })) {
+  for (const id of Object.keys(packs)) {
     selectors.push(
-      `#credits a[href="https://buy.polar.sh/polar_cl_${id}"][data-ops-upgrade][data-ops-stage="upgrade_click"][data-ops-context="credits:${pack}"][target="_blank"][rel="noopener noreferrer"]`,
+      `#credits a[href="/checkout/${id}"][target="_blank"][rel="noopener noreferrer"]`,
     );
   }
+  expect(await response.clone().text()).not.toMatch(/data-ops-upgrade|upgrade_click|buy\.polar\.sh/);
   const missing = new Set(selectors);
   const html = new HTMLRewriter();
   for (const selector of selectors) {
@@ -534,9 +532,7 @@ it("accepts signed Polar orders only once and never grants a second entitlement 
   expect(await send(body)).toBe(200);
   expect(await send(body)).toBe(200);
   expect(spy).toHaveBeenCalledTimes(1);
-  expect(JSON.parse(String(spy.mock.calls[0][1]?.body)).stage).toBe(
-    "checkout_paid",
-  );
+  expect(JSON.parse(String(spy.mock.calls[0][1]?.body))).toMatchObject({stage: "checkout_paid", isBot: false});
 });
 it("tracks anonymous callers by IP independently", async () => {
   const run = (ip: string) =>
@@ -1384,9 +1380,7 @@ it("accepts signed Polar order.paid webhook when product id is nested under data
   await waitOnExecutionContext(ctx);
   expect(res.status).toBe(200);
   expect(spy).toHaveBeenCalledTimes(1);
-  expect(JSON.parse(String(spy.mock.calls[0][1]?.body)).stage).toBe(
-    "checkout_paid",
-  );
+  expect(JSON.parse(String(spy.mock.calls[0][1]?.body))).toMatchObject({stage: "checkout_paid", isBot: false});
 });
 
 it("returns actionable refine messages without recording verifier failures", async () => {
@@ -1898,7 +1892,8 @@ it("offers both pack redirects and upgrade metadata throughout MCP", async () =>
         createExecutionContext(),
       );
       expect(r.status).toBe(307);
-      expect(r.headers.get("Location")).toBe(pack.checkoutUrl);
+      expect(r.headers.get("Location")).toBe(pack.polarUrl);
+      expect(pack.checkoutUrl).toBe("https://clearsheet.pistacks.com/checkout/" + name);
     }
   }
   for (const method of ["initialize", "tools/list", "tools/call"]) {
@@ -2016,4 +2011,90 @@ it("repairs invalid MCP sheets before telemetry or billing", async () => {
   expect((await post("credits/balance", undefined, key)).creditsRemaining).toBe(
     100,
   );
+});
+
+it("counts each checkout GET once, excluding HEAD and prefetch", async () => {
+  const spy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response());
+  for (const path of ["/checkout/CS5H", "/api/checkout/CS2K"]) {
+    spy.mockClear();
+    for (const [method, purpose] of [
+      ["HEAD", ""],
+      ["GET", "prefetch"],
+      ["GET", ""],
+    ]) {
+      const ctx = createExecutionContext();
+      const response = await worker.fetch(
+        new Request(origin + path + "?email=private", {
+          method,
+          headers: { "x-ops-telemetry-test": "1", "Sec-Purpose": purpose },
+        }),
+        env,
+        ctx,
+      );
+      await waitOnExecutionContext(ctx);
+      expect(response.status).toBe(307);
+      expect(response.headers.get("Cache-Control")).toBe("no-store");
+    }
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(String(spy.mock.calls[0][1]?.body))).toEqual({
+      app: "clearsheet-mcp",
+      kind: "funnel",
+      stage: "upgrade_click",
+      route: path,
+    });
+  }
+});
+
+it.each(["CS5H", "CS2K"] as const)(
+  "offers Wise when %s is unconfigured",
+  async (id) => {
+    const pack = packs[id];
+    const original = pack.polarUrl;
+    try {
+      Object.assign(pack, { polarUrl: "" });
+      const browser = await worker.fetch(
+        new Request(origin + "/checkout/" + id),
+        env,
+        createExecutionContext(),
+      );
+      expect(browser.status).toBe(200);
+      expect(browser.headers.get("content-type")).toContain("text/html");
+      const html = await browser.text();
+      expect(html).toContain("mailto:nitin@pistacks.com");
+      expect(html).toContain("$" + pack.priceUsd);
+      expect(html).toContain("/style.css");
+      expect(await request("/api/checkout/" + id)).toMatchObject({
+        status: 503,
+        wiseB2bUrl: expect.stringContaining("Wise"),
+      });
+    } finally {
+      Object.assign(pack, { polarUrl: original });
+    }
+  },
+);
+
+it("provides tracked upgrades on discovery and unknown tool errors", async () => {
+  const unknown = await request("/mcp", toolCall("unknown", {}));
+  expect(unknown.error.code).toBe(-32602);
+  for (const item of [
+    unknown.error.data,
+    await request("/.well-known/mcp.json"),
+    await request("/.well-known/mcp/server-card.json"),
+  ]) {
+    expect(item._meta.upgrade).toMatchObject({
+      CS5H: packs.CS5H.checkoutUrl,
+      CS2K: packs.CS2K.checkoutUrl,
+      wiseB2bUrl: expect.stringContaining("Wise"),
+    });
+  }
+});
+
+it("rejects Polar validation redirects without forwarding the license", async () => {
+  const spy = vi
+    .spyOn(globalThis, "fetch")
+    .mockResolvedValue(Response.redirect("https://example.com", 307));
+  expect(
+    await post("credits/redeem", { licenseKey: "CS5H-test" }),
+  ).toMatchObject({ status: 503, error: "POLAR_UNAVAILABLE" });
+  expect(spy.mock.calls[0][1]?.redirect).toBe("manual");
 });

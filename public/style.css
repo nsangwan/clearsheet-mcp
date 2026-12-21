@@ -467,18 +467,37 @@ form input {
   border-radius: 7px;
   resize: vertical;
 }
-#file {
-  padding: 0;
-  border: 0;
-  cursor: pointer;
-  font-weight: 400;
+.file-picker {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
 }
-#file::file-selector-button {
+.file-picker span:first-child {
+  flex: none;
   padding: 7px 12px;
   border: 1px solid var(--line);
   border-radius: 7px;
   background: #f4f3ee;
-  cursor: pointer;
+}
+#filename:not(:empty) {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  border-radius: 16px;
+  padding: 4px 10px;
+  background: #f4f3ee;
+}
+#file {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+}
+.file-picker:focus-within span:first-child {
+  outline: 2px solid #795d00;
 }
 .totals {
   display: flex;
@@ -543,17 +562,10 @@ form input {
 .run-links .pack-note {
   display: none;
 }
-.status-upgrade {
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--ink);
-  text-decoration: underline;
-  text-underline-offset: 3px;
-  margin-left: auto;
+.run-links a:first-child {
+  border-color: #ac9000;
 }
-.status-upgrade:hover {
-  color: #775600;
-}
+
 .bar [role="tablist"] {
   background: #e6e5de;
   padding: 3px;
@@ -695,7 +707,7 @@ button {
   background: #fff0a5;
   color: var(--ink);
 }
-#file::file-selector-button:hover {
+.file-picker:hover span:first-child {
   background: #fff6bf;
 }
 #import-preview:empty {

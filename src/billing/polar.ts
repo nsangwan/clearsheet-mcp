@@ -1,18 +1,21 @@
+import server from "../../server.json";
 import { hash } from "../engine/xlsxWriter";
 export const organization_id = "2ac2e0b7-0186-4cc8-bf1c-108d1e3171ab";
 export const packs = {
   CS5H: {
+    checkoutUrl: server.websiteUrl + "/checkout/CS5H",
     product: "9754b421-514b-4df6-994a-d9979dfd6e50",
     credits: 500,
     priceUsd: 10,
-    checkoutUrl:
+    polarUrl:
       "https://buy.polar.sh/polar_cl_nQPtlPd2Yfnh5jXgud3w40IdkbroAqFWbrcL22pDYzD",
   },
   CS2K: {
+    checkoutUrl: server.websiteUrl + "/checkout/CS2K",
     product: "b761fa12-2962-41a9-9201-cb07cb979116",
     credits: 2000,
     priceUsd: 29,
-    checkoutUrl:
+    polarUrl:
       "https://buy.polar.sh/polar_cl_ebjKwyJwdeOWCcf34TpxpDx8QL5cjC9p0Hezs2kQp1J",
   },
 } as const;
@@ -45,12 +48,18 @@ export async function validate(key: string, env: Env) {
       "https://api.polar.sh/v1/customer-portal/license-keys/validate",
       {
         method: "POST",
+        redirect: "manual",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ key, organization_id, benefit_id }),
         signal: AbortSignal.timeout(10000),
       },
     );
-    if (response.status === 429 || response.status >= 500) throw Error();
+    if (
+      (response.status >= 300 && response.status < 400) ||
+      response.status === 429 ||
+      response.status >= 500
+    )
+      throw Error();
     if (!response.ok) return null;
     const l = await response.json<{
       id?: string;

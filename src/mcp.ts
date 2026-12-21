@@ -115,8 +115,9 @@ export const tools = definitions.map(([name, action, description, schema]) => {
     },
   };
 });
-export const manifest = { ...server, tools };
+export const manifest = { ...server, tools, _meta: { upgrade: upgradeInfo } };
 export const serverCard = {
+  _meta: { upgrade: upgradeInfo },
   serverInfo: {
     name: server.name,
     title: server.title,
@@ -709,6 +710,7 @@ export async function rpc(
         code,
         message,
         data: data ?? {
+          _meta: { upgrade: upgradeInfo },
           repairHint:
             "Check the JSON-RPC request and use tools/list for valid tool names and arguments.",
           upgrade: upgradeInfo,

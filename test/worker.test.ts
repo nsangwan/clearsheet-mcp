@@ -3,6 +3,7 @@ import { env, exports } from "cloudflare:workers";
 import {
   createExecutionContext,
   runInDurableObject,
+  runDurableObjectAlarm,
   waitOnExecutionContext,
 } from "cloudflare:test";
 import { hash } from "../src/engine/xlsxWriter";
@@ -10,7 +11,17 @@ import worker from "../src/index";
 import { organization_id, packs } from "../src/billing/polar";
 import broken from "../public/broken-formula.json";
 import sample from "../public/sample.json";
-afterEach(() => vi.restoreAllMocks());
+afterEach(async () => {
+  vi.restoreAllMocks();
+  // The global ledger survives between tests. Never leave a live Ops alarm behind.
+  await runInDurableObject(
+    env.BILLING_LEDGER.getByName("global-v1"),
+    async (_, state) => {
+      await state.storage.deleteAlarm();
+      state.storage.sql.exec("DELETE FROM pending_paid");
+    },
+  );
+});
 const origin = "https://clearsheet.example";
 async function request(
   path: string,
@@ -485,55 +496,6 @@ it("serves discovery routes and accepts notifications without response bodies", 
   expect(r.status).toBe(202);
 });
 
-it("accepts signed Polar orders only once and never grants a second entitlement via webhook", async () => {
-  const secret = "local-test-only",
-    timestamp = String(Math.floor(Date.now() / 1000)),
-    id = crypto.randomUUID();
-  const body = JSON.stringify({
-    type: "order.paid",
-    data: { id, organization_id, product_id: packs.CS5H.product },
-  });
-  const enc = new TextEncoder();
-  const key = await crypto.subtle.importKey(
-    "raw",
-    enc.encode(secret),
-    { name: "HMAC", hash: "SHA-256" },
-    false,
-    ["sign"],
-  );
-  const mac = await crypto.subtle.sign(
-    "HMAC",
-    key,
-    enc.encode(id + "." + timestamp + "." + body),
-  );
-  const headers = {
-    "webhook-id": id,
-    "webhook-timestamp": timestamp,
-    "webhook-signature":
-      "v1," + btoa(String.fromCharCode(...new Uint8Array(mac))),
-    "x-ops-telemetry-test": "1",
-  };
-  const spy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response());
-  async function send(raw: string) {
-    const ctx = createExecutionContext();
-    const result = await worker.fetch(
-      new Request(origin + "/api/webhooks/polar", {
-        method: "POST",
-        body: raw,
-        headers,
-      }),
-      Object.assign(Object.create(env), { POLAR_WEBHOOK_SECRET: secret }),
-      ctx,
-    );
-    await waitOnExecutionContext(ctx);
-    return result.status;
-  }
-  expect(await send(body + " ")).toBe(401);
-  expect(await send(body)).toBe(200);
-  expect(await send(body)).toBe(200);
-  expect(spy).toHaveBeenCalledTimes(1);
-  expect(JSON.parse(String(spy.mock.calls[0][1]?.body))).toMatchObject({stage: "checkout_paid", isBot: false});
-});
 it("tracks anonymous callers by IP independently", async () => {
   const run = (ip: string) =>
     exports.default
@@ -1339,49 +1301,6 @@ it("serves machine-readable server card, llms.txt, and /api/v1/config with live 
   expect(llms).toContain("/api/v1/credits/redeem");
 });
 
-it("accepts signed Polar order.paid webhook when product id is nested under data.product.id", async () => {
-  const secret = "nested-product-test",
-    timestamp = String(Math.floor(Date.now() / 1000)),
-    id = crypto.randomUUID();
-  const body = JSON.stringify({
-    type: "order.paid",
-    data: { id, organization_id, product: { id: packs.CS2K.product } },
-  });
-  const enc = new TextEncoder();
-  const key = await crypto.subtle.importKey(
-    "raw",
-    enc.encode(secret),
-    { name: "HMAC", hash: "SHA-256" },
-    false,
-    ["sign"],
-  );
-  const mac = await crypto.subtle.sign(
-    "HMAC",
-    key,
-    enc.encode(id + "." + timestamp + "." + body),
-  );
-  const spy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response());
-  const ctx = createExecutionContext();
-  const res = await worker.fetch(
-    new Request(origin + "/api/webhooks/polar", {
-      method: "POST",
-      body,
-      headers: {
-        "webhook-id": id,
-        "webhook-timestamp": timestamp,
-        "webhook-signature":
-          "v1," + btoa(String.fromCharCode(...new Uint8Array(mac))),
-        "x-ops-telemetry-test": "1",
-      },
-    }),
-    Object.assign(Object.create(env), { POLAR_WEBHOOK_SECRET: secret }),
-    ctx,
-  );
-  await waitOnExecutionContext(ctx);
-  expect(res.status).toBe(200);
-  expect(spy).toHaveBeenCalledTimes(1);
-  expect(JSON.parse(String(spy.mock.calls[0][1]?.body))).toMatchObject({stage: "checkout_paid", isBot: false});
-});
 
 it("returns actionable refine messages without recording verifier failures", async () => {
   const spy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response());
@@ -1763,33 +1682,164 @@ async function rawHook(
   method: string,
   body?: string,
   headers?: Record<string, string>,
+  secret = "test-only",
 ) {
   const ctx = createExecutionContext();
   const response = await worker.fetch(
     new Request(origin + "/api/webhooks/polar", { method, body, headers }),
-    Object.assign(Object.create(env), { POLAR_WEBHOOK_SECRET: "test-only" }),
+    Object.assign(Object.create(env), { POLAR_WEBHOOK_SECRET: secret }),
     ctx,
   );
   await waitOnExecutionContext(ctx);
   return response.status;
 }
-async function hook(type: string, data: unknown) {
-  const body = JSON.stringify({ type, data }),
-    enc = new TextEncoder();
+async function signedHeaders(
+  body: string,
+  secret = "test-only",
+  timestamp = String(Math.floor(Date.now() / 1000)),
+) {
+  const id = crypto.randomUUID();
+  const enc = new TextEncoder();
   const key = await crypto.subtle.importKey(
     "raw",
-    enc.encode("test-only"),
+    enc.encode(secret),
     { name: "HMAC", hash: "SHA-256" },
     false,
     ["sign"],
   );
-  const sig = await crypto.subtle.sign("HMAC", key, enc.encode(body));
-  expect(
-    await rawHook("POST", body, {
-      "x-polar-signature": Buffer.from(sig).toString("hex"),
-    }),
-  ).toBe(200);
+  const sig = await crypto.subtle.sign(
+    "HMAC",
+    key,
+    enc.encode([id, timestamp, body].join(".")),
+  );
+  return {
+    "webhook-id": id,
+    "webhook-timestamp": timestamp,
+    "webhook-signature": "v1," + Buffer.from(sig).toString("base64"),
+  };
 }
+async function hook(type: string, data: unknown) {
+  const body = JSON.stringify({ type, data });
+  expect(await rawHook("POST", body, await signedHeaders(body))).toBe(200);
+}
+it("rejects replayable body-only signatures and checks size before origin", async () => {
+  const body = "{}";
+  const { createHmac } = await import("node:crypto");
+  const digest = createHmac("sha256", "test-only").update(body).digest("hex");
+  expect(await rawHook("POST", body, { "x-polar-signature": digest })).toBe(
+    401,
+  );
+  const headers = { Origin: "https://other.example" };
+  expect(await rawHook("POST", body, headers)).toBe(401);
+  expect(await rawHook("POST", "x".repeat(262145), headers)).toBe(413);
+});
+it("ignores benefit revocations with unrelated or conflicting nested products", async () => {
+  const purchase = order();
+  for (const product of [{ id: "other" }, { id: packs.CS2K.product }]) {
+    await hook("benefit_grant.revoked", {
+      ...grant(purchase.id, crypto.randomUUID()),
+      product,
+      product_id: product.id === "other" ? undefined : purchase.product_id,
+    });
+  }
+  await hook("order.paid", purchase);
+  expect(await recover(purchase.id, crypto.randomUUID())).toMatchObject({
+    creditsAdded: 500,
+  });
+});
+it.each([true, false])(
+  "checks Standard Webhooks with encoded=%s",
+  async (encoded) => {
+    const raw = "tést-local-水";
+    const secret = encoded
+      ? "whsec_" + Buffer.from(raw).toString("base64")
+      : raw;
+    const body = JSON.stringify({ type: "unhandled", data: order() });
+    const headers = await signedHeaders(body, raw);
+    const sig = headers["webhook-signature"];
+    headers["webhook-signature"] = "v1,!!! v1,AA== v2,ignored " + sig;
+    expect(await rawHook("POST", body, headers, secret)).toBe(200);
+    expect(await rawHook("POST", body + " ", headers, secret)).toBe(401);
+    expect(await rawHook("POST", "\uFEFF" + body, headers, secret)).toBe(401);
+    headers["webhook-signature"] = sig + ",junk";
+    expect(await rawHook("POST", body, headers, secret)).toBe(401);
+    const now = Math.floor(Date.now() / 1000);
+    for (const ts of [now - 301, now + 310, now + ".0", now + "e0", "NaN"]) {
+      expect(
+        await rawHook(
+          "POST",
+          body,
+          await signedHeaders(body, raw, String(ts)),
+          secret,
+        ),
+      ).toBe(401);
+    }
+  },
+);
+it("queues one paid event per order without optional metadata or billing_reason", async () => {
+  const spy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response());
+  const ledger = env.BILLING_LEDGER.getByName("global-v1");
+  const id = crypto.randomUUID();
+  await hook("order.created", { id, product_id: packs.CS5H.product });
+  await hook("order.paid", { id, product_id: "other" });
+  expect(await runDurableObjectAlarm(ledger)).toBe(false);
+  const body = JSON.stringify({
+    type: "order.paid",
+    data: { id, product: { id: packs.CS2K.product } },
+  });
+  await Promise.all(
+    Array.from({ length: 5 }, async () => {
+      expect(
+        await rawHook("POST", body, {
+          ...(await signedHeaders(body)),
+          "User-Agent": "PolarBot",
+          "X-PiStack-Internal": "1",
+          "x-vitest": "1",
+        }),
+      ).toBe(200);
+    }),
+  );
+  expect(await runDurableObjectAlarm(ledger)).toBe(true);
+  expect(spy).toHaveBeenCalledTimes(1);
+  const [url, init] = spy.mock.calls[0];
+  expect(url).toBe("https://ops.pistacks.com/v1/event");
+  expect(init?.redirect).toBe("manual");
+  expect(init?.headers).toEqual({ "Content-Type": "application/json" });
+  expect(JSON.parse(String(init?.body))).toEqual({
+    app: "clearsheet-mcp",
+    kind: "funnel",
+    stage: "checkout_paid",
+    route: "/api/webhooks/polar",
+    isBot: false,
+  });
+  await hook("order.paid", { id, product_id: packs.CS2K.product });
+  expect(await runDurableObjectAlarm(ledger)).toBe(false);
+});
+it("retries failed Ops delivery independently of redeemed credits", async () => {
+  const spy = vi
+    .spyOn(globalThis, "fetch")
+    .mockResolvedValueOnce(new Response(null, { status: 503 }))
+    .mockRejectedValueOnce(new Error("offline"))
+    .mockResolvedValue(new Response(null, { status: 202 }));
+  const ledger = env.BILLING_LEDGER.getByName("global-v1");
+  const purchase = order(),
+    key = crypto.randomUUID();
+  await hook("order.paid", purchase);
+  for (let i = 0; i < 2; i++) {
+    expect(await runDurableObjectAlarm(ledger)).toBe(true);
+    expect(await recover(purchase.id, key)).toMatchObject({
+      creditsAdded: i ? 0 : 500,
+    });
+    await runInDurableObject(ledger, async (_, state) => {
+      expect(await state.storage.getAlarm()).toBeGreaterThan(Date.now());
+      state.storage.sql.exec("UPDATE pending_paid SET due=0");
+    });
+  }
+  expect(await runDurableObjectAlarm(ledger)).toBe(true);
+  expect(await runDurableObjectAlarm(ledger)).toBe(false);
+  expect(spy).toHaveBeenCalledTimes(3);
+  expect(await recover(purchase.id, key)).toMatchObject({ creditsAdded: 0 });
+});
 const recover = (orderId: string, key: string, email = buyer) =>
   post("credits/recover", { orderId, email }, key);
 it("limits webhook bytes before parsing and quietly rejects unsigned submissions", async () => {

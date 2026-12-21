@@ -120,18 +120,23 @@ const failure = (
     status,
   );
 class TooLarge extends Error {}
-async function bodyText(req: Request, limit = 512000) {
+async function bodyBytes(req: Request, limit = 512000) {
   if (Number(req.headers.get("content-length")) > limit) throw new TooLarge();
-  const decoder = new TextDecoder();
-  let size = 0,
-    text = "";
+  const chunks: Uint8Array[] = [];
+  let size = 0;
   if (req.body)
     for await (const b of req.body) {
       size += b.byteLength;
       if (size > limit) throw new TooLarge();
-      text += decoder.decode(b, { stream: true });
+      chunks.push(b);
     }
-  return text + decoder.decode();
+  const bytes = new Uint8Array(size);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return bytes;
 }
 const worker = {
   async fetch(request, env, ctx): Promise<Response> {
@@ -309,28 +314,27 @@ const worker = {
       }
       if (path === "/mcp" && method !== "POST")
         return new Response(null, { status: 405, headers: { Allow: "POST" } });
-      const origin = request.headers.get("Origin");
-      if (origin && origin !== url.origin && origin !== root)
-        return failure("Origin rejected", 403);
-      const version = request.headers.get("MCP-Protocol-Version");
-      if (path === "/mcp" && version && !supported.includes(version))
-        return failure("Unsupported MCP protocol version");
       const ledger = env.BILLING_LEDGER.getByName("global-v1");
       if (method === "POST" && path === "/api/webhooks/polar") {
-        const rawBody = await bodyText(request, 256 * 1024);
+        const rawBody = await bodyBytes(request, 256 * 1024);
         if (
           !env.POLAR_WEBHOOK_SECRET ||
           !(await verifyWebhookHmac({
             rawBody,
             headers: request.headers,
             secret: env.POLAR_WEBHOOK_SECRET,
-            directHeaderName: "x-polar-signature",
           }))
         )
           return failure("Invalid signature", 401);
-        if (await fulfill(rawBody, ledger)) event("checkout_paid");
+        await fulfill(new TextDecoder().decode(rawBody), ledger);
         return json({ ok: true });
       }
+      const origin = request.headers.get("Origin");
+      if (origin && origin !== url.origin && origin !== root)
+        return failure("Origin rejected", 403);
+      const version = request.headers.get("MCP-Protocol-Version");
+      if (path === "/mcp" && version && !supported.includes(version))
+        return failure("Unsupported MCP protocol version");
       const token =
         request.headers
           .get("Authorization")
@@ -354,7 +358,7 @@ const worker = {
           .startsWith("application/json")
       )
         return failure("Expected application/json", 415);
-      const raw = await bodyText(request);
+      const raw = new TextDecoder().decode(await bodyBytes(request));
       let body;
       try {
         body = JSON.parse(raw);

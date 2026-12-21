@@ -21,8 +21,7 @@ export type OpsEventPayload =
         | "own_data_compile_success"
         | "real_run"
         | "mcp_call"
-        | "upgrade_click"
-        | "checkout_paid";
+        | "upgrade_click";
       route: string;
       context?: string;
     }
@@ -193,6 +192,7 @@ async function reportSentryEvent(
 
   await fetch(parsed.endpoint, {
     method: "POST",
+    redirect: "manual",
     headers: { "Content-Type": "application/x-sentry-envelope" },
     body: envelopeBody,
   }).catch(() => {});
@@ -271,15 +271,11 @@ export async function reportOps(
     const ref = referrer ? sanitizeRequestUrl(referrer) : null;
     if (ref) headers["Referer"] = ref;
 
-    // A signed, newly funded order represents a buyer regardless of the webhook user agent.
-    const payload =
-      event.kind === "funnel" && event.stage === "checkout_paid"
-        ? { ...event, isBot: false }
-        : event;
     const opsTask = fetch(OPS_INGEST_URL, {
       method: "POST",
+      redirect: "manual",
       headers,
-      body: JSON.stringify(ref ? { ...payload, referrer: ref } : payload),
+      body: JSON.stringify(ref ? { ...event, referrer: ref } : event),
     }).catch(() => {});
 
     const sentryTask = reportSentryEvent(event, request).catch(() => {});
@@ -301,5 +297,27 @@ export function emitOps(
     } catch {
       // Ignore synthetic test execution contexts
     }
+  }
+}
+
+// Paid events come from the ledger. Never forward webhook UA or internal headers.
+export async function sendCheckoutPaid(): Promise<boolean> {
+  try {
+    const response = await fetch("https://ops.pistacks.com/v1/event", {
+      method: "POST",
+      redirect: "manual",
+      signal: AbortSignal.timeout(5000),
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        app: OPS_APP,
+        kind: "funnel",
+        stage: "checkout_paid",
+        route: "/api/webhooks/polar",
+        isBot: false,
+      }),
+    });
+    return response.ok;
+  } catch {
+    return false;
   }
 }

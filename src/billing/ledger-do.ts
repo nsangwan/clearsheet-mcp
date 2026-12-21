@@ -1,3 +1,4 @@
+import { sendCheckoutPaid } from "../opsTelemetry";
 import { DurableObject } from "cloudflare:workers";
 import { packs } from "./polar";
 
@@ -18,6 +19,8 @@ export class BillingLedgerDO extends DurableObject<Env> {
       );
       CREATE INDEX IF NOT EXISTS by_owner ON orders(owner,revoked,remaining);
       CREATE UNIQUE INDEX IF NOT EXISTS by_receipt ON orders(receipt);
+      CREATE TABLE IF NOT EXISTS pending_paid(id TEXT PRIMARY KEY, due INTEGER NOT NULL);
+      CREATE INDEX IF NOT EXISTS by_due ON pending_paid(due);
       CREATE TABLE IF NOT EXISTS licenses(id TEXT PRIMARY KEY, purchase TEXT NOT NULL);
     `);
   }
@@ -54,7 +57,7 @@ export class BillingLedgerDO extends DurableObject<Env> {
     });
   }
   paid(order: string, pack: Pack, receipt: string | null) {
-    return this.ctx.storage.transactionSync(() => {
+    return this.ctx.storage.transaction(async (txn) => {
       // Historical telemetry-only orders may already have been redeemed into accounts.
       const historical =
         this.sql
@@ -67,7 +70,44 @@ export class BillingLedgerDO extends DurableObject<Env> {
         historical ? null : receipt,
         packs[pack].credits,
       ).rowsWritten;
-      return !!inserted && !historical;
+      if (!inserted || historical) return false;
+      this.sql.exec("INSERT INTO pending_paid VALUES(?,?)", order, Date.now());
+      const alarm = await txn.getAlarm();
+      const soon = Date.now() + 5000;
+      if (alarm === null || alarm > soon) await txn.setAlarm(soon);
+      return true;
+    });
+  }
+  async alarm() {
+    // Only alarms drain the queue. Arm recovery before yielding to the network.
+    await this.ctx.storage.setAlarm(Date.now() + 60000);
+    const batch = this.sql
+      .exec<{ id: string }>(
+        "SELECT id FROM pending_paid WHERE due<=? ORDER BY due LIMIT 5",
+        Date.now(),
+      )
+      .toArray();
+    await Promise.all(
+      batch.map(async ({ id }) => {
+        if (await sendCheckoutPaid())
+          this.sql.exec("DELETE FROM pending_paid WHERE id=?", id);
+        else
+          this.sql.exec(
+            "UPDATE pending_paid SET due=? WHERE id=?",
+            Date.now() + 60000,
+            id,
+          );
+      }),
+    );
+    // Include orders received during fetch when replacing the recovery alarm.
+    await this.ctx.storage.transaction(async (txn) => {
+      const next = this.sql
+        .exec<{ due: number }>(
+          "SELECT due FROM pending_paid ORDER BY due LIMIT 1",
+        )
+        .toArray()[0];
+      if (next) await txn.setAlarm(Math.max(Date.now() + 1000, next.due));
+      else await txn.deleteAlarm();
     });
   }
   link(order: string, license: string) {

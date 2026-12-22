@@ -93,14 +93,13 @@ export async function fulfill(
       data.benefit.organization_id !== organization_id
     )
       return false;
+    const grant =
+      type === "benefit_grant.created" || type === "benefit_grant.updated";
     const license = data.properties?.license_key_id;
-    if (
-      type === "benefit_grant.revoked" ||
-      (type === "benefit_grant.updated" && data.is_revoked === true)
-    )
+    if (type === "benefit_grant.revoked" || (grant && data.is_revoked === true))
       await ledger.revoke(order);
     else if (
-      (type === "benefit_grant.created" || type === "benefit_grant.updated") &&
+      grant &&
       data.is_granted === true &&
       typeof license === "string" &&
       license

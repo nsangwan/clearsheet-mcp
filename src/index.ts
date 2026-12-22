@@ -138,6 +138,30 @@ async function bodyBytes(req: Request, limit = 512000) {
   }
   return bytes;
 }
+const checkoutCookie = "__Host-clearsheet_checkout";
+
+function isCheckoutClick({ method, headers }: Request) {
+  // Referrers are optional (noreferrer links) and never prove activation.
+  const ua = headers.get("User-Agent") ?? "";
+  return (
+    method === "GET" &&
+    headers.get("Sec-Fetch-Mode") === "navigate" &&
+    headers.get("Sec-Fetch-Dest") === "document" &&
+    headers.get("Sec-Fetch-User") === "?1" &&
+    /^Mozilla\/5\.0\b/i.test(ua) &&
+    !/bot|crawler|spider|preview|headless|lighthouse|slurp|facebookexternalhit|curl|wget|python|httpclient/i.test(
+      ua,
+    ) &&
+    !["Purpose", "Sec-Purpose", "X-Purpose", "X-Moz"].some((name) =>
+      /prefetch|prerender|preview/i.test(headers.get(name) ?? ""),
+    ) &&
+    !headers
+      .get("Cookie")
+      ?.split(";")
+      .some((part) => part.trim() === checkoutCookie + "=1")
+  );
+}
+
 const worker = {
   async fetch(request, env, ctx): Promise<Response> {
     const url = new URL(request.url),
@@ -211,24 +235,25 @@ const worker = {
         const id = checkout[2].toUpperCase() as keyof typeof packs;
         const pack = packs[id];
         if (
-          method === "GET" &&
-          !/prefetch/i.test(
-            [
-              request.headers.get("purpose"),
-              request.headers.get("sec-purpose"),
-            ].join(" "),
-          )
-        )
-          event("upgrade_click");
-        if (
           /^https:\/\/buy\.polar\.sh\/polar_cl_[a-zA-Z0-9]+$/.test(
             pack.polarUrl,
           )
-        )
-          return new Response(null, {
-            status: 307,
-            headers: { Location: pack.polarUrl, "Cache-Control": "no-store" },
+        ) {
+          const headers = new Headers({
+            Location: pack.polarUrl,
+            "Cache-Control": "no-store",
+            "Referrer-Policy": "no-referrer",
           });
+          if (isCheckoutClick(request)) {
+            event("upgrade_click");
+            headers.set(
+              "Set-Cookie",
+              checkoutCookie +
+                "=1; Max-Age=30; Path=/; HttpOnly; Secure; SameSite=Lax",
+            );
+          }
+          return new Response(null, { status: 307, headers });
+        }
         const invoice = upgradeGuide.wiseB2bUrl + id;
         if (checkout[1] && method === "HEAD")
           return new Response(null, { status: 503 });

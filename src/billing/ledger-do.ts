@@ -70,7 +70,18 @@ export class BillingLedgerDO extends DurableObject<Env> {
         historical ? null : receipt,
         packs[pack].credits,
       ).rowsWritten;
-      if (!inserted || historical) return false;
+      if (historical) return false;
+      if (!inserted) {
+        // A later signed delivery can supply the missing email, never replace a proof.
+        if (receipt)
+          this.sql.exec(
+            "UPDATE orders SET receipt=? WHERE id=? AND pack=? AND revoked=0 AND receipt IS NULL",
+            receipt,
+            order,
+            pack,
+          );
+        return false;
+      }
       this.sql.exec("INSERT INTO pending_paid VALUES(?,?)", order, Date.now());
       const alarm = await txn.getAlarm();
       const soon = Date.now() + 5000;
@@ -89,7 +100,7 @@ export class BillingLedgerDO extends DurableObject<Env> {
       .toArray();
     await Promise.all(
       batch.map(async ({ id }) => {
-        if (await sendCheckoutPaid())
+        if (await sendCheckoutPaid(id))
           this.sql.exec("DELETE FROM pending_paid WHERE id=?", id);
         else
           this.sql.exec(

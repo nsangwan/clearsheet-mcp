@@ -236,6 +236,9 @@ it.each(["CS5H", "CS2K"] as const)(
     expect(fetch.mock.calls[0][0]).toBe(
       "https://api.polar.sh/v1/customer-portal/license-keys/validate",
     );
+    expect(
+      new Headers(fetch.mock.calls[0][1]?.headers).get("Polar-Version"),
+    ).toBe("2026-10");
     expect(JSON.parse(String(fetch.mock.calls[0][1]?.body))).toEqual({
       key: licenseKey,
       organization_id,
@@ -1804,7 +1807,10 @@ it("queues one paid event per order without optional metadata or billing_reason"
   const [url, init] = spy.mock.calls[0];
   expect(url).toBe("https://ops.pistacks.com/v1/event");
   expect(init?.redirect).toBe("manual");
-  expect(init?.headers).toEqual({ "Content-Type": "application/json" });
+  expect(init?.headers).toEqual({
+    "Content-Type": "application/json",
+    "Idempotency-Key": await hash(id),
+  });
   expect(JSON.parse(String(init?.body))).toEqual({
     app: "clearsheet-mcp",
     kind: "funnel",
@@ -1838,6 +1844,13 @@ it("retries failed Ops delivery independently of redeemed credits", async () => 
   expect(await runDurableObjectAlarm(ledger)).toBe(true);
   expect(await runDurableObjectAlarm(ledger)).toBe(false);
   expect(spy).toHaveBeenCalledTimes(3);
+  for (const [, init] of spy.mock.calls) {
+    expect(new Headers(init?.headers).get("Idempotency-Key")).toBe(
+      await hash(purchase.id),
+    );
+    expect(JSON.parse(String(init?.body)).isBot).toBe(false);
+    expect(String(init?.body)).not.toContain(purchase.id);
+  }
   expect(await recover(purchase.id, key)).toMatchObject({ creditsAdded: 0 });
 });
 const recover = (orderId: string, key: string, email = buyer) =>
@@ -1875,6 +1888,69 @@ it("does not reveal order existence, owner or product through receipt failures",
     creditsAdded: 500,
   });
   expect(await recover(purchase.id, crypto.randomUUID())).toEqual(missing);
+});
+it("fills a missing receipt only once on a matching replay without requeueing payment", async () => {
+  const spy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response());
+  const ledger = env.BILLING_LEDGER.getByName("global-v1");
+  const p = order(),
+    key = crypto.randomUUID();
+  const missing = await recover(p.id, key);
+  await hook("order.paid", { ...p, customer: null });
+  expect(await runDurableObjectAlarm(ledger)).toBe(true);
+  await hook("order.paid", { ...p, product_id: packs.CS2K.product });
+  expect(await recover(p.id, key)).toEqual(missing);
+  await hook("order.paid", p);
+  await hook("order.paid", { ...p, customer: { email: "other@example.org" } });
+  expect(await recover(p.id, key, "other@example.org")).toEqual(missing);
+  expect(await recover(p.id, key)).toMatchObject({ creditsAdded: 500 });
+  expect(await runDurableObjectAlarm(ledger)).toBe(false);
+  expect(spy).toHaveBeenCalledTimes(1);
+});
+it("waits for signed payment even with a valid grant and isolates receipt pairs", async () => {
+  const p = order(),
+    other = order(),
+    license = crypto.randomUUID(),
+    key = crypto.randomUUID();
+  vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
+    Response.json({ id: license, organization_id, status: "granted" }),
+  );
+  const redeem = () => post("credits/redeem", { licenseKey: "CS5H-test" }, key);
+  const missing = await recover(p.id, key);
+  const pending = await redeem();
+  expect(pending).toMatchObject({ status: 400, error: "LICENSE_UNAVAILABLE" });
+  await hook("benefit_grant.created", grant(p.id, license));
+  await hook("order.paid", {
+    ...other,
+    customer: { email: "other@example.org" },
+  });
+  expect(await redeem()).toEqual(pending);
+  expect(await recover(other.id, key)).toEqual(missing);
+  await hook("order.paid", p);
+  expect(await recover(p.id, key, "other@example.org")).toEqual(missing);
+  expect(await redeem()).toMatchObject({ creditsAdded: 500 });
+  expect(await recover(p.id, key)).toMatchObject({ creditsAdded: 0 });
+  await hook("benefit_grant.updated", {
+    ...grant(p.id, license),
+    is_revoked: true,
+  });
+  await hook("order.paid", p);
+  expect(await redeem()).toEqual(pending);
+  expect(await recover(p.id, key)).toEqual(missing);
+});
+it("honors partial refunds and revoked grants ahead of delayed payment", async () => {
+  const key = crypto.randomUUID();
+  for (const refund of [true, false]) {
+    const p = order();
+    const missing = await recover(p.id, key);
+    if (refund) await hook("order.paid", { ...p, refunded_amount: 1 });
+    else
+      await hook("benefit_grant.created", {
+        ...grant(p.id, crypto.randomUUID()),
+        is_revoked: true,
+      });
+    await hook("order.paid", p);
+    expect(await recover(p.id, key)).toEqual(missing);
+  }
 });
 it("shares one atomic claim across licenses and receipts and one final credit across REST and MCP", async () => {
   const purchase = order(),
@@ -2063,37 +2139,97 @@ it("repairs invalid MCP sheets before telemetry or billing", async () => {
   );
 });
 
-it("counts each checkout GET once, excluding HEAD and prefetch", async () => {
+const navigation = {
+  "User-Agent": "Mozilla/5.0 (Macintosh) AppleWebKit/605.1.15 Safari/605.1.15",
+  "Sec-Fetch-Mode": "navigate",
+  "Sec-Fetch-Dest": "document",
+  "Sec-Fetch-User": "?1",
+};
+const checkoutPaths = [
+  "/checkout/CS5H",
+  "/checkout/CS2K",
+  "/api/checkout/CS5H",
+  "/api/checkout/CS2K",
+];
+async function checkoutRequest(
+  path: string,
+  headers: Record<string, string>,
+  method = "GET",
+) {
+  const ctx = createExecutionContext();
+  const response = await worker.fetch(
+    new Request(origin + path + "?email=private", {
+      method,
+      headers: {
+        "x-ops-telemetry-test": "1",
+        Referer: origin + "/private/workspace?key=secret",
+        ...headers,
+      },
+    }),
+    env,
+    ctx,
+  );
+  await waitOnExecutionContext(ctx);
+  expect(response.status).toBe(307);
+  expect(response.headers.get("Cache-Control")).toBe("no-store");
+  expect(response.headers.get("Referrer-Policy")).toBe("no-referrer");
+  return response.headers.get("Set-Cookie");
+}
+
+it("redirects probes and fabricated referrers without counting or setting cookies", async () => {
   const spy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response());
-  for (const path of ["/checkout/CS5H", "/api/checkout/CS2K"]) {
-    spy.mockClear();
-    for (const [method, purpose] of [
-      ["HEAD", ""],
-      ["GET", "prefetch"],
-      ["GET", ""],
-    ]) {
-      const ctx = createExecutionContext();
-      const response = await worker.fetch(
-        new Request(origin + path + "?email=private", {
-          method,
-          headers: { "x-ops-telemetry-test": "1", "Sec-Purpose": purpose },
+  for (const path of checkoutPaths) {
+    expect(await checkoutRequest(path, navigation, "HEAD")).toBeNull();
+    expect(await checkoutRequest(path, {})).toBeNull();
+    const probes: Record<string, string>[] = [
+      { "Sec-Fetch-User": "" },
+      { "Sec-Fetch-User": "?0" },
+      { "Sec-Fetch-Mode": "cors" },
+      { "Sec-Fetch-Dest": "iframe" },
+      { "Sec-Purpose": "prefetch;prerender" },
+      { Purpose: "preview" },
+      { "X-Moz": "prefetch" },
+      { "User-Agent": "curl/8" },
+      { "User-Agent": "Mozilla/5.0 (compatible; Googlebot/2.1)" },
+    ];
+    for (const overrides of probes) {
+      expect(
+        await checkoutRequest(path, { ...navigation, ...overrides }),
+      ).toBeNull();
+    }
+  }
+  expect(spy).not.toHaveBeenCalled();
+});
+
+it.each(checkoutPaths)(
+  "counts activated %s once across both packs and aliases",
+  async (path) => {
+    const spy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response());
+    const cookie = await checkoutRequest(path, navigation);
+    expect(cookie).toBe(
+      "__Host-clearsheet_checkout=1; Max-Age=30; Path=/; HttpOnly; Secure; SameSite=Lax",
+    );
+    for (const alias of checkoutPaths) {
+      expect(
+        await checkoutRequest(alias, {
+          ...navigation,
+          Cookie: "other=1; " + cookie!.split(";")[0],
         }),
-        env,
-        ctx,
-      );
-      await waitOnExecutionContext(ctx);
-      expect(response.status).toBe(307);
-      expect(response.headers.get("Cache-Control")).toBe("no-store");
+      ).toBeNull();
     }
     expect(spy).toHaveBeenCalledTimes(1);
-    expect(JSON.parse(String(spy.mock.calls[0][1]?.body))).toEqual({
+    const init = spy.mock.calls[0][1];
+    expect(new Headers(init?.headers).has("Referer")).toBe(false);
+    expect(JSON.parse(String(init?.body))).toEqual({
       app: "clearsheet-mcp",
       kind: "funnel",
       stage: "upgrade_click",
       route: path,
     });
-  }
-});
+    await checkoutRequest(path, { ...navigation, Referer: "" });
+    expect(spy).toHaveBeenCalledTimes(2);
+  },
+);
 
 it.each(["CS5H", "CS2K"] as const)(
   "offers Wise when %s is unconfigured",

@@ -49,7 +49,10 @@ export async function validate(key: string, env: Env) {
       {
         method: "POST",
         redirect: "manual",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          "Polar-Version": "2026-10",
+        },
         body: JSON.stringify({ key, organization_id, benefit_id }),
         signal: AbortSignal.timeout(10000),
       },

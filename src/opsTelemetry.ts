@@ -1,3 +1,5 @@
+import { hash } from "./engine/xlsxWriter";
+
 export const OPS_INGEST_URL = "https://ops.pistacks.com/v1/ingest";
 export const OPS_APP = "clearsheet-mcp";
 export const SENTRY_DSN = "";
@@ -263,19 +265,12 @@ export async function reportOps(
     if (internal !== null && internal !== undefined)
       headers["X-PiStack-Internal"] = internal;
     if (ua) headers["User-Agent"] = ua;
-    // Workbook clients can include private workspace IDs in referrer paths.
-    const referrer =
-      event.route === "/mcp" || event.route.startsWith("/api/v1/")
-        ? null
-        : request?.headers.get("referer");
-    const ref = referrer ? sanitizeRequestUrl(referrer) : null;
-    if (ref) headers["Referer"] = ref;
-
+    // Referrers can contain private workspace identifiers. Omit them entirely.
     const opsTask = fetch(OPS_INGEST_URL, {
       method: "POST",
       redirect: "manual",
       headers,
-      body: JSON.stringify(ref ? { ...event, referrer: ref } : event),
+      body: JSON.stringify(event),
     }).catch(() => {});
 
     const sentryTask = reportSentryEvent(event, request).catch(() => {});
@@ -301,13 +296,16 @@ export function emitOps(
 }
 
 // Paid events come from the ledger. Never forward webhook UA or internal headers.
-export async function sendCheckoutPaid(): Promise<boolean> {
+export async function sendCheckoutPaid(order: string): Promise<boolean> {
   try {
     const response = await fetch("https://ops.pistacks.com/v1/event", {
       method: "POST",
       redirect: "manual",
       signal: AbortSignal.timeout(5000),
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+        "Idempotency-Key": await hash(order),
+      },
       body: JSON.stringify({
         app: OPS_APP,
         kind: "funnel",

@@ -253,7 +253,7 @@ Verify a workbook to see its values.</pre>
             browser stores it locally. Anyone with the key can spend your
             credits.
           </p>
-          <form>
+          <form id="redeem">
             <input
               type="password"
               autocomplete="off"
@@ -452,6 +452,10 @@ curl -fsS https://clearsheet.pistacks.com/sample.json | curl -sS -X POST https:/
       </section>
     </main>
     <footer>
+      <span class="retention"
+        >For quality checks, we keep worksheet and error counts from real runs
+        for 30 days. These records exclude cell contents and sheet names.</span
+      >
       <span>ClearSheet</span>
       <div class="listings">
         <span>Listed on</span>

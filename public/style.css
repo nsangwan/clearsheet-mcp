@@ -232,7 +232,7 @@ textarea,
   margin-top: auto;
   scroll-margin-block: 24px;
 }
-#status button {
+#status > button {
   flex: 1 1 320px;
   text-wrap: balance;
   color: var(--ink);
@@ -747,4 +747,46 @@ button {
 }
 #output[hidden] {
   display: none;
+}
+.price-feedback {
+  margin-top: 14px;
+  font-size: 14px;
+  color: #505356;
+  min-width: 0;
+}
+#status:has(.price-feedback) {
+  row-gap: 14px;
+}
+#status .price-feedback {
+  flex: 0 0 100%;
+  margin-top: 0;
+}
+.price-feedback form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  max-width: 420px;
+  margin-top: 12px;
+}
+.price-feedback input,
+.price-feedback textarea {
+  display: block;
+  width: 100%;
+  margin-top: 4px;
+  padding: 9px;
+  font: inherit;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: white;
+  resize: vertical;
+}
+.price-feedback button {
+  justify-self: start;
+}
+.retention {
+  flex-basis: 100%;
+  color: #565952;
+}
+
+.hero .price a {
+  display: inline-block;
 }

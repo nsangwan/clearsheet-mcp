@@ -450,7 +450,7 @@ it("recovers from a CSV compile 402 without retrying a paid action after redempt
   expect(alert.role).toBe("alert");
   expect(
     alert.children
-      .at(-1)
+      .find((child) => child.className === "run-links")
       .children.slice(0, 2)
       .map((link) => link.href),
   ).toEqual(["/checkout/CS5H", "/checkout/CS2K"]);
@@ -458,7 +458,7 @@ it("recovers from a CSV compile 402 without retrying a paid action after redempt
   request.mockResolvedValueOnce(
     Response.json({ creditsAdded: 500, creditsRemaining: 500 }),
   );
-  await $("#credits form").onsubmit({ preventDefault() {} });
+  await $("#redeem").onsubmit({ preventDefault() {} });
   expect(request.mock.calls.map(([, url]) => url)).toEqual([
     "/api/v1/verify",
     "/api/v1/compile",
@@ -514,7 +514,7 @@ it("offers tracked packs after free verification", async () => {
 it("guides Polar returns to redemption without granting credits", async () => {
   vi.stubGlobal("location", { search: "?checkout=success&checkout_id=test" });
   const { $, request } = await openApp(() => Response.json(sample));
-  expect($("#credits input").focus).toHaveBeenCalled();
+  expect($("#redeem input").focus).toHaveBeenCalled();
   expect($("#message").textContent).toContain("license key");
   expect(request).not.toHaveBeenCalled();
 });

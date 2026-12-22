@@ -98,7 +98,12 @@ try {
     });
     assert.equal(await page.getAttribute("#import", "aria-selected"), "true");
     assert.equal(await page.inputValue("#paste"), draft);
-    for (const selector of ["#paste", "#file", "#convert", "#status button"]) {
+    for (const selector of [
+      "#paste",
+      "#file",
+      "#convert",
+      "#status > button",
+    ]) {
       const box = await page.locator(selector).boundingBox();
       assert.ok(
         box && box.y >= -1 && box.y + box.height <= height + 1,
@@ -106,6 +111,42 @@ try {
       );
     }
   }
+  const feedback = page.locator(".price-feedback");
+  assert.deepEqual(
+    await feedback.evaluateAll((items) =>
+      items.map((item) => [
+        item.open,
+        item.querySelector("summary").textContent,
+        item.getBoundingClientRect().top -
+          item.previousElementSibling.getBoundingClientRect().bottom,
+      ]),
+    ),
+    Array(3).fill([false, "Need a lower price? Tell us what's fair.", 14]),
+  );
+  let submissions = 0;
+  await page.route("**/api/price-feedback", (route) => {
+    submissions++;
+    return route.fulfill({ status: 202, json: { ok: true } });
+  });
+  const upgrades = [];
+  page.on("request", (req) => {
+    if (
+      req.url().includes("/checkout/") ||
+      req.postData()?.includes("upgrade_click")
+    )
+      upgrades.push(req.method());
+  });
+  for (const details of await feedback.all()) {
+    await details.locator("summary").click();
+    await details.locator("[name=email]").fill("test@example.org");
+    await details.locator("[name=targetPrice]").fill("$4");
+    await details.locator("button").click();
+    await details
+      .getByText("Thanks for sharing your feedback.")
+      .waitFor({ timeout: 3000 });
+  }
+  assert.equal(submissions, 3);
+  assert.deepEqual(upgrades, []);
   assert.deepEqual(errors, []);
 } finally {
   await browser.close();

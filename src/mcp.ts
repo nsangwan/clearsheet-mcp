@@ -11,7 +11,7 @@ export const chartInput = z.strictObject({
   asOf: workbook.shape.asOf,
   assertions: workbook.shape.assertions,
 });
-const minimalWorkbookExample = {
+export const minimalWorkbookExample = {
   sheets: [
     {
       name: "Sheet1",
@@ -23,7 +23,7 @@ const minimalWorkbookExample = {
     },
   ],
 };
-const minimalChartExample = {
+export const minimalChartExample = {
   chart: {
     type: "bar",
     labels: ["Q1", "Q2"],

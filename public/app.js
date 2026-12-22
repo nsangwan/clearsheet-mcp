@@ -14,10 +14,16 @@ let key = localStorage.getItem("workspace") || crypto.randomUUID(),
   running = false,
   urls = [];
 localStorage.setItem("workspace", key);
+const flags = new URLSearchParams(globalThis.location?.search);
+const internal =
+  globalThis.navigator?.webdriver === true ||
+  localStorage.getItem("pistack_internal") === "1" ||
+  ["qa", "internal", "preview", "sample", "replay"].some((k) => flags.has(k));
 async function api(path, data, example = false) {
   const r = await fetch("/api/v1/" + path, {
     method: data === undefined ? "GET" : "POST",
     headers: {
+      ...(internal ? { "X-PiStack-Internal": "1" } : {}),
       Authorization: "Bearer " + key,
       "Content-Type": "application/json",
       ...(example ? { "X-ClearSheet-Sample": "1" } : {}),
@@ -125,9 +131,52 @@ function runSummary(result) {
         result.creditsRemaining +
         " remaining";
   if (result.creditsRemaining != null) banner.append(cost);
-  if (result.error === "OUT_OF_CREDITS") banner.append(packLinks());
+  if (result.error === "OUT_OF_CREDITS") appendPacks(banner);
 }
-function packLinks() {
+function priceFeedback() {
+  const details = document.createElement("details");
+  details.className = "price-feedback";
+  details.innerHTML = `<summary>Need a lower price? Tell us what's fair.</summary>
+    <form method="post" action="/api/price-feedback">
+      <label>Email<input type="email" name="email" autocomplete="email" required maxlength="254"></label>
+      <label>What would you pay?<input name="targetPrice" placeholder="e.g. $5 for 500 credits" required maxlength="120"></label>
+      <label>Note (optional)<textarea name="note" rows="2" maxlength="1000"></textarea></label>
+      <button type="submit">Send feedback</button>
+      <span role="status"></span>
+    </form>`;
+  details.onsubmit = async (event) => {
+    event.preventDefault();
+    const form = event.target;
+    const button = form.querySelector("button");
+    const message = form.querySelector("[role=status]");
+    if (button.disabled) return;
+    button.disabled = true;
+    message.textContent = "Sending…";
+    try {
+      const response = await fetch("/api/price-feedback", {
+        method: "POST",
+        redirect: "error",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(Object.fromEntries(new FormData(form))),
+      });
+      if (!response.ok) throw new Error();
+      form.reset();
+      message.textContent = "Thanks for sharing your feedback.";
+    } catch {
+      message.textContent =
+        "Couldn’t send feedback. Check your email and price, then try again.";
+    } finally {
+      button.disabled = false;
+    }
+  };
+  return details;
+}
+for (const control of document.querySelectorAll(
+  ".hero .price, #credits .packs",
+))
+  control.after(priceFeedback());
+
+function appendPacks(panel) {
   const links = document.createElement("div");
   links.className = "run-links";
   for (const pack of document.querySelectorAll("#credits .packs a")) {
@@ -135,7 +184,8 @@ function packLinks() {
     if (!links.children.length) link.prepend("Buy ");
     links.append(link);
   }
-  return links;
+  panel.append(links);
+  panel.append(priceFeedback());
 }
 function previewTable(sheet, values) {
   const rows = sheet.rows ?? sheet.data;
@@ -307,7 +357,7 @@ async function run(action, autoDownload = false) {
       img.alt = "Rendered chart " + (i + 1);
     });
     if (r.htmlReport) download(r.htmlReport, "text/html", "Report.html");
-    if (verified) statusBar.append(packLinks());
+    if (verified) appendPacks(statusBar);
 
     if (v.checksumSha256) show("pre", "SHA-256 " + v.checksumSha256);
   } catch (e) {
@@ -572,16 +622,16 @@ $("#workspace-form").onsubmit = (event) => {
       "Use 16–256 letters, digits, dots, underscores or hyphens.";
   }
 };
-$("#credits form").onsubmit = async (e) => {
+$("#redeem").onsubmit = async (e) => {
   e.preventDefault();
   try {
     const r = await api("credits/redeem", {
-      licenseKey: $("#credits input").value,
+      licenseKey: $("#redeem input").value,
     });
     $("#message").textContent = r.creditsAdded
       ? "Added " + r.creditsAdded + " credits."
       : "Already redeemed.";
-    $("#credits input").value = "";
+    $("#redeem input").value = "";
     localStorage.setItem("creditsUpdated", crypto.randomUUID());
     if (remaining > 0 && awaitingCredits) {
       await run("verify");
@@ -609,5 +659,5 @@ const returned = new URLSearchParams(globalThis.location?.search);
 if (returned.get("checkout") === "success" && returned.get("checkout_id")) {
   $("#message").textContent =
     "Enter the license key from your Polar email to add credits to this workspace.";
-  $("#credits input").focus();
+  $("#redeem input").focus();
 }

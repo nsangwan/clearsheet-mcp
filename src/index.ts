@@ -14,6 +14,8 @@ import {
   serverCard,
   badInput,
   inputRule,
+  minimalWorkbookExample,
+  minimalChartExample,
   normalizeWorkbookInput,
   chartInput,
   type Action,
@@ -25,15 +27,7 @@ import revenue from "../public/sample.json";
 import close from "../public/month-end.json";
 import broken from "../public/broken-formula.json";
 
-const formulaCodes = new Set([
-  "#DIV/0!",
-  "#N/A",
-  "#NAME?",
-  "#NUM!",
-  "#REF!",
-  "#VALUE!",
-  "CS_CIRCULAR_REF",
-]);
+import { capture, formulaCodes, sendFeedback } from "./evals";
 const samples = [revenue, close, broken];
 const root = server.websiteUrl;
 const mcpEndpoint = server.remotes[0].url;
@@ -167,6 +161,27 @@ const worker = {
     const url = new URL(request.url),
       path = url.pathname,
       method = request.method;
+    if (path === "/api/price-feedback") {
+      if (method !== "POST")
+        return new Response(null, { status: 405, headers: { Allow: "POST" } });
+      const origin = request.headers.get("Origin");
+      if (origin && origin !== url.origin) return json({ ok: false }, 403);
+      if (
+        !/^application\/json(?:;|$)/i.test(
+          request.headers.get("Content-Type") ?? "",
+        )
+      )
+        return json({ ok: false }, 400);
+      try {
+        const status = await sendFeedback(
+          await bodyBytes(request, 8192),
+          env.OPS_EVAL_INGEST_TOKEN,
+        );
+        return json({ ok: status === 202 }, status);
+      } catch (e) {
+        return json({ ok: false }, e instanceof TooLarge ? 413 : 400);
+      }
+    }
     const checkout = /^\/(api\/)?checkout\/(cs5h|cs2k)\/?$/i.exec(path);
     if (method === "HEAD" && !checkout) {
       const get = await worker.fetch(
@@ -458,6 +473,25 @@ const worker = {
         const sample = samples.some((spec) => isDeepStrictEqual(input, spec));
         if (path !== "/mcp") event(sample ? "sample_run" : "real_run");
         const result = await execute(action, input, sample);
+        if (env.OPS_EVAL_INGEST_TOKEN && !sample && !("error" in result)) {
+          const data = input as
+            z.infer<typeof workbook> | z.infer<typeof chartInput>;
+          if (
+            ![...samples, minimalWorkbookExample].some((s) =>
+              isDeepStrictEqual(data.sheets, s.sheets),
+            ) &&
+            !isDeepStrictEqual(data, minimalChartExample)
+          )
+            ctx.waitUntil(
+              capture(
+                request,
+                env.OPS_EVAL_INGEST_TOKEN,
+                action,
+                data,
+                result.verification,
+              ).catch(() => {}),
+            );
+        }
         if (path === "/mcp") {
           event("mcp_call");
           event(sample ? "sample_run" : "real_run");

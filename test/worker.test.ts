@@ -2148,3 +2148,113 @@ it("rejects Polar validation redirects without forwarding the license", async ()
   ).toMatchObject({ status: 503, error: "POLAR_UNAVAILABLE" });
   expect(spy.mock.calls[0][1]?.redirect).toBe("manual");
 });
+
+it("keeps worksheet values and references through MCP argument envelopes", async () => {
+  const rows = [[0, false, "=A1+7"]];
+  const records = [{ Qty: 0, Sold: false, Total: "=A2+7" }];
+  for (const [args, row, name = "Sheet1"] of [
+    [
+      {
+        arguments: {
+          arguments: JSON.stringify({ worksheets: { Sales: rows } }),
+        },
+      },
+      1,
+      "Sales",
+    ],
+    [{ arguments: { input: { data: rows } } }, 1],
+    [{ arguments: { rows: records[0] } }, 2],
+    [{ data: records[0] }, 2],
+    [{ name: "Sales", data: JSON.stringify(records[0]) }, 2, "Sales"],
+    [{ sheets: JSON.stringify(rows) }, 1],
+    [{ tabs: records }, 2],
+    [rows, 1],
+    [records, 2],
+    [{ arguments: { sheets: { name: "Sales", rows } } }, 1, "Sales"],
+  ] as const) {
+    const r = await request("/mcp", toolCall("verify_workbook_spec", args));
+    expect(r.error, JSON.stringify(args)).toBeUndefined();
+    expect(JSON.parse(r.result.content[0].text).values).toMatchObject({
+      [name + "!A" + row]: 0,
+      [name + "!B" + row]: false,
+      [name + "!C" + row]: 7,
+    });
+  }
+  const chart = await request(
+    "/mcp",
+    toolCall("render_verified_svg_chart", {
+      arguments: {
+        type: "bar",
+        range: "Sales!A1:B2",
+        worksheets: {
+          Sales: [
+            ["Item", "Amount"],
+            ["Tea", 7],
+          ],
+        },
+      },
+    }),
+  );
+  expect(chart.error).toBeUndefined();
+  expect(JSON.parse(chart.result.content[0].text).svg).toContain("Amount");
+});
+
+it("rejects malformed MCP envelopes before any ops fetch or charge", async () => {
+  const spy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response());
+  const key = crypto.randomUUID();
+  const sheet = { name: "S", rows: [[42]] };
+  for (const args of [
+    undefined,
+    null,
+    { arguments: null },
+    { sheets: false },
+    { data: { rows: null } },
+    { name: "S", data: { sheets: false } },
+    { sheets: { arguments: [[42]] } },
+    { data: { sheets: null } },
+    { data: { tabs: false } },
+    { arguments: { worksheets: 1 } },
+    { arguments: { sheets: "null" } },
+    { arguments: { sheets: [sheet] }, tabs: [sheet] },
+    { sheets: [sheet, { Qty: 3 }] },
+    { sheets: [[42], false] },
+    { sheets: [{ rows: null }] },
+    { sheets: [{ formula: "=1" }] },
+    { sheets: [{ arguments: [[42]] }] },
+    { arguments: '{"tabs":[{"__proto__":7}]}' },
+    { arguments: { data: '{"constructor":4}' } },
+  ]) {
+    const r = await request(
+      "/mcp",
+      toolCall("compile_verified_xlsx", args),
+      key,
+      {
+        "x-ops-telemetry-test": "1",
+      },
+    );
+    expect(r.error?.code, JSON.stringify(args)).toBe(-32602);
+    expect(r.error.data.repairHint).toMatch(/sheets|workbook/);
+    expect(r.error.data._meta.upgrade).toMatchObject({
+      CS5H: packs.CS5H.checkoutUrl,
+      CS2K: packs.CS2K.checkoutUrl,
+    });
+  }
+  expect(spy).not.toHaveBeenCalled();
+  expect((await post("credits/balance", undefined, key)).creditsRemaining).toBe(
+    100,
+  );
+});
+
+it("keeps inferred record headers literal even if they resemble formulas", async () => {
+  const r = await request(
+    "/mcp",
+    toolCall("verify_workbook_spec", {
+      sheets: [{ "=1/0": 0, toString: false }],
+    }),
+  );
+  expect(JSON.parse(r.result.content[0].text).values).toMatchObject({
+    "Sheet1!A1": "=1/0",
+    "Sheet1!A2": 0,
+    "Sheet1!B2": false,
+  });
+});

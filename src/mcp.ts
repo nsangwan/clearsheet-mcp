@@ -173,7 +173,14 @@ const MAX_WRAPPER_UNWRAP_DEPTH = 4;
 const MAX_NORMALIZE_NODES = 100_000;
 const MAX_JSON_UNWRAP_PASSES = 2;
 
-const WRAPPER_KEYS = new Set(["spec", "workbook", "input", "data", "payload"]);
+const WRAPPER_KEYS = new Set([
+  "spec",
+  "workbook",
+  "input",
+  "data",
+  "payload",
+  "arguments",
+]);
 const SHEET_ALIASES = ["worksheets", "sheet", "tabs", "tables"] as const;
 const SHEET_NAME_ALIASES = ["sheetName", "sheet_name", "title"] as const;
 const KNOWN_SHEET_KEYS = new Set([
@@ -366,14 +373,49 @@ function normalizeRowObjects(
   if ((records.length + 1) * keys.length > 10_000) {
     throw new InputError("Row objects expand to more than 10,000 cells");
   }
-  const table: unknown[][] = [keys];
+  // Record keys are labels, even when they begin with an equals sign.
+  const table: unknown[][] = [
+    keys.map((key) => (key.startsWith("=") ? { value: key } : key)),
+  ];
   for (const rec of records) {
     table.push(keys.map((k) => (Object.hasOwn(rec, k) ? rec[k] : null)));
   }
   return table;
 }
 
+// In an unlabelled table, never reinterpret a broken sheet, wrapper or
+// formatted cell as record columns. Explicit rows can use those column names.
+const cellKeys = new Set([
+  "value",
+  "formula",
+  "format",
+  "bold",
+  "cell",
+  "ref",
+  "address",
+]);
+function isRowRecord(row: unknown, allowName = false) {
+  if (!plain(row)) return false;
+  const entries = Object.entries(row);
+  return (
+    entries.length > 0 &&
+    entries.every(
+      ([key, value]) =>
+        (isTableName(key) ||
+          (allowName && key === "name" && entries.length > 1)) &&
+        !cellKeys.has(key) &&
+        !cellAddrRe.test(key) &&
+        isScalar(value),
+    )
+  );
+}
+
 function normalizeSheets(sheets: unknown[]) {
+  if (
+    sheets.length &&
+    (sheets.every(Array.isArray) || sheets.every((row) => isRowRecord(row)))
+  )
+    return [normalizeSheet({ name: "Sheet1", rows: sheets })];
   if (sheets.length > 32) throw new InputError("At most 32 sheets allowed");
   return sheets.map(normalizeSheet);
 }
@@ -472,24 +514,18 @@ function normalizeSheet(raw: unknown): unknown {
 }
 
 const workbookTopKeys = new Set(["asOf", "charts", "report", "assertions"]);
-const chartTopKeys = new Set(["sheets", "asOf", "assertions"]);
+const chartTopKeys = new Set([
+  "sheets",
+  ...SHEET_ALIASES,
+  "asOf",
+  "assertions",
+]);
 
 function hasSheetNameKey(value: unknown): boolean {
   return (
     plain(value) &&
     (typeof value.name === "string" ||
       SHEET_NAME_ALIASES.some((k) => typeof value[k] === "string"))
-  );
-}
-
-function isSheetArray(value: unknown): value is unknown[] {
-  return (
-    Array.isArray(value) &&
-    value.length > 0 &&
-    value.every((item) => {
-      const parsed = tryParseJson(item);
-      return isSheetLike(parsed) || hasSheetNameKey(parsed);
-    })
   );
 }
 
@@ -528,13 +564,6 @@ function isNamedSheetValue(value: unknown, allowFlat = true): boolean {
   );
 }
 
-function hasSheetsOrAlias(obj: Record<string, unknown>): boolean {
-  return (
-    Object.hasOwn(obj, "sheets") ||
-    SHEET_ALIASES.some((alias) => Object.hasOwn(obj, alias))
-  );
-}
-
 function unwrapNestedWorkbook(
   book: Record<string, unknown>,
   action: Action,
@@ -547,30 +576,27 @@ function unwrapNestedWorkbook(
         : Object.hasOwn(curr, "sheets");
     if (isTarget) return curr;
     const keys = Object.keys(curr);
-    if (keys.length !== 1 || !WRAPPER_KEYS.has(keys[0])) {
-      return depth > 0 &&
-        action !== "chart" &&
-        (hasSheetsOrAlias(curr) || isSheetLike(curr))
-        ? curr
-        : book;
-    }
-    const nested = tryParseJson(curr[keys[0]]);
-    if (
-      action !== "chart" &&
-      Array.isArray(nested) &&
-      nested.length > 0 &&
-      nested.every((item) => isSheetLike(tryParseJson(item)))
-    ) {
+    if (keys.length !== 1 || !WRAPPER_KEYS.has(keys[0])) return curr;
+    const key = keys[0];
+    const nested = tryParseJson(curr[key]);
+    if (action !== "chart" && Array.isArray(nested)) {
+      // data is also a row alias. A name column alone does not make a sheet.
+      if (
+        key === "data" &&
+        !nested.every((item) => isSheetLike(tryParseJson(item)))
+      )
+        return curr;
       return { sheets: nested };
     }
-    if (!plain(nested)) return book;
+    if (!plain(nested)) return curr;
+    if (action !== "chart" && key === "data" && isRowRecord(nested, true))
+      return curr;
     curr = nested;
   }
-  const finalTarget =
-    action === "chart"
-      ? Object.hasOwn(curr, "chart") || typeof curr.type === "string"
-      : hasSheetsOrAlias(curr) || isSheetLike(curr);
-  return finalTarget ? curr : book;
+  const remaining = Object.keys(curr);
+  if (remaining.length === 1 && WRAPPER_KEYS.has(remaining[0]))
+    throw new InputError("Too many nested workbook wrappers");
+  return curr;
 }
 
 export function normalizeWorkbookInput(
@@ -580,7 +606,7 @@ export function normalizeWorkbookInput(
   assertSafeTree(input);
   if (action === "balance") return input;
   const top = tryParseJson(input);
-  if (action !== "chart" && isSheetArray(top)) {
+  if (action !== "chart" && Array.isArray(top)) {
     return { sheets: normalizeSheets(top) };
   }
   if (!plain(top)) return top;
@@ -598,20 +624,8 @@ export function normalizeWorkbookInput(
       }
       book = { ...topLevel, chart: chartObj };
     }
-    if (!Object.hasOwn(book, "sheets")) {
-      const sheetAliases = SHEET_ALIASES.filter((k) => Object.hasOwn(book, k));
-      if (
-        sheetAliases.length === 1 &&
-        (Array.isArray(book[sheetAliases[0]]) ||
-          typeof book[sheetAliases[0]] === "string" ||
-          plain(book[sheetAliases[0]]))
-      ) {
-        const alias = sheetAliases[0];
-        const { [alias]: aliasValue, ...rest } = book;
-        book = { ...rest, sheets: aliasValue };
-      }
-    }
-  } else if (!Object.hasOwn(book, "sheets")) {
+  }
+  if (!Object.hasOwn(book, "sheets")) {
     const sheetAliases = SHEET_ALIASES.filter((k) => Object.hasOwn(book, k));
     if (
       sheetAliases.length === 1 &&
@@ -623,8 +637,10 @@ export function normalizeWorkbookInput(
       const { [alias]: aliasValue, ...rest } = book;
       book = { ...rest, sheets: aliasValue };
     } else if (
+      action !== "chart" &&
       sheetAliases.length === 0 &&
-      (isSheetLike(book) ||
+      (isRowRecord(tryParseJson(book.data), true) ||
+        isSheetLike(book) ||
         ["rows", "records", "values"].some(
           (key) => parseRows(book[key]) !== null,
         ))
@@ -657,8 +673,10 @@ export function normalizeWorkbookInput(
     const looksLikeNamedMap =
       entries.length > 0 &&
       entries.length <= 32 &&
-      entries.every(([key, value]) =>
-        isNamedSheetValue(value, isTableName(key)),
+      entries.every(
+        ([key, value]) =>
+          (isTableName(key) || key === "data") &&
+          isNamedSheetValue(value, isTableName(key)),
       );
     if (
       looksLikeNamedMap &&

@@ -2394,3 +2394,44 @@ it("keeps inferred record headers literal even if they resemble formulas", async
     "Sheet1!B2": false,
   });
 });
+
+it("accepts a single redundant sheets envelope without losing cells or metadata", async () => {
+  const data = { sheets: sample.sheets };
+  for (const sheets of [data, JSON.stringify(data)]) {
+    const input = { ...sample, sheets };
+    const rest = await post("verify", input);
+    expect(rest).toMatchObject({ status: 200, ok: true, isSample: true });
+    const rpc = await request("/mcp", toolCall("verify_workbook_spec", input));
+    expect(JSON.parse(rpc.result.content[0].text).values).toEqual(rest.values);
+  }
+});
+
+it("rejects empty sheets and ambiguous envelopes before charging on both transports", async () => {
+  const key = crypto.randomUUID();
+  for (const sheets of [
+    [{ name: "Data", rows: [] }],
+    [{ name: "Data", rows: [[]], cells: {} }],
+    { sheets: sample.sheets, assertions: [] },
+    JSON.stringify({ sheets: sample.sheets, extra: true }),
+    { sheets: { sheets: sample.sheets } },
+    { sheets: [{ Qty: 1 }] },
+    { sheets: [{ rows: sample.sheets[0].rows }] },
+  ]) {
+    expect(await post("compile", { sheets }, key)).toMatchObject({
+      status: 400,
+      repairHint: expect.stringContaining("sheets"),
+    });
+    const rpc = await request(
+      "/mcp",
+      toolCall("compile_verified_xlsx", { sheets }),
+      key,
+    );
+    expect(rpc.error).toMatchObject({
+      code: -32602,
+      data: { repairHint: expect.stringContaining("sheets") },
+    });
+  }
+  expect((await post("credits/balance", undefined, key)).creditsRemaining).toBe(
+    100,
+  );
+});

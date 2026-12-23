@@ -668,6 +668,15 @@ export function normalizeWorkbookInput(
     if (Array.isArray(parsedSheets) || plain(parsedSheets))
       rawSheets = parsedSheets;
   }
+  // Clients sometimes serialize the entire workbook into the sheets field.
+  // Require canonical sheets here so malformed entries cannot become row data.
+  if (
+    plain(rawSheets) &&
+    Object.keys(rawSheets).length === 1 &&
+    Object.hasOwn(rawSheets, "sheets") &&
+    Array.isArray(rawSheets.sheets)
+  )
+    return { ...book, sheets: rawSheets.sheets };
   if (plain(rawSheets)) {
     const entries = Object.entries(rawSheets);
     const looksLikeNamedMap =
@@ -769,7 +778,7 @@ export async function rpc(
         issuePath?.[0] === "runtime"
           ? "Fix the workbook input error reported in the message and retry."
           : sheetsInvalid
-            ? `Pass a non-empty sheets array. Set ${typeof issuePath?.[1] === "number" ? "sheets." + issuePath[1] : "each sheet"} to an object with a name and rows (2D array) or cells (A1 map).`
+            ? `Pass a non-empty sheets array directly. Set ${typeof issuePath?.[1] === "number" ? "sheets." + issuePath[1] : "each sheet"} to an object with a name and rows (2D array) or cells (A1 map).`
             : "Check tool arguments against the workbook schema.";
       return {
         hint: " Example: " + workbookExample + upgradeSummary,
@@ -819,17 +828,6 @@ export async function rpc(
       );
     }
     // Only executed tools contribute to the funnel or verifier telemetry.
-    if ("sheets" in parsed.data && parsed.data.sheets) {
-      const empty = parsed.data.sheets.findIndex(
-        (sheet) =>
-          !sheet.rows?.some((row) => row.length) &&
-          !Object.keys(sheet.cells ?? {}).length,
-      );
-      if (empty >= 0) {
-        const { hint, data } = buildErrorDetails(["sheets", empty]);
-        return error(-32602, "Empty worksheet at sheets." + empty + hint, data);
-      }
-    }
     validated = true;
     const result = await run(action, input);
     return send({

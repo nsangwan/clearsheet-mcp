@@ -65,8 +65,10 @@ const sheet = z
       .describe("Enable filter across the populated rectangle"),
   })
   .refine(
-    (s) => !!s.cells || !!s.rows,
-    "Sheet must include 'rows' (2D array) or 'cells' (A1 address map)",
+    (s) =>
+      s.rows?.some((row) => row.length) ||
+      Object.keys(s.cells ?? {}).length > 0,
+    "Sheet must include 'rows' (2D array) or 'cells' (A1 address map) with at least one cell",
   )
   .describe("Worksheet with rows or sparse cells");
 const label = str.max(80);

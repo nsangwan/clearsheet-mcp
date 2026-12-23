@@ -54,6 +54,8 @@ export const upgradeInfo = {
   CS5H: packs.CS5H.checkoutUrl,
   CS2K: packs.CS2K.checkoutUrl,
 };
+export const upgradeLinks =
+  upgradeSummary + " | Wise B2B invoice: " + upgradeInfo.wiseB2bUrl;
 const definitions = [
   [
     "compile_verified_xlsx",
@@ -730,18 +732,28 @@ export async function rpc(
     })
     .safeParse(body);
   const base = { jsonrpc: "2.0", id: r.data?.id ?? null };
-  const error = (code: number, message: string, data?: unknown) =>
+  const error = (
+    code: number,
+    message: string,
+    data = {
+      _meta: { upgrade: upgradeInfo },
+      repairHint:
+        "Check the JSON-RPC request and use tools/list for valid tool names and arguments.",
+      upgrade: upgradeInfo,
+    },
+  ) =>
     Response.json({
       ...base,
       error: {
         code,
         message,
-        data: data ?? {
-          _meta: { upgrade: upgradeInfo },
-          repairHint:
-            "Check the JSON-RPC request and use tools/list for valid tool names and arguments.",
-          upgrade: upgradeInfo,
-        },
+        data:
+          code === -32602
+            ? {
+                ...data,
+                repairHint: data.repairHint + upgradeLinks,
+              }
+            : data,
       },
     });
   const send = (result: object) =>

@@ -9,6 +9,7 @@ import { hash, writeXlsx } from "./engine/xlsxWriter";
 import {
   rpc,
   upgradeInfo as upgradeGuide,
+  upgradeLinks,
   supported,
   manifest,
   serverCard,
@@ -142,6 +143,10 @@ function isCheckoutClick({ method, headers }: Request) {
     headers.get("Sec-Fetch-Mode") === "navigate" &&
     headers.get("Sec-Fetch-Dest") === "document" &&
     headers.get("Sec-Fetch-User") === "?1" &&
+    // Address-bar and bookmark navigations can also carry user activation.
+    ["same-origin", "same-site", "cross-site"].includes(
+      headers.get("Sec-Fetch-Site") ?? "",
+    ) &&
     /^Mozilla\/5\.0\b/i.test(ua) &&
     !/bot|crawler|spider|preview|headless|lighthouse|slurp|facebookexternalhit|curl|wget|python|httpclient/i.test(
       ua,
@@ -471,8 +476,9 @@ const worker = {
         }
         // Compare before schema parsing can normalize or discard any input.
         const sample = samples.some((spec) => isDeepStrictEqual(input, spec));
-        if (path !== "/mcp") event(sample ? "sample_run" : "real_run");
         const result = await execute(action, input, sample);
+        if (path === "/mcp") event("mcp_call");
+        event(sample ? "sample_run" : "real_run");
         if (env.OPS_EVAL_INGEST_TOKEN && !sample && !("error" in result)) {
           const data = input as
             z.infer<typeof workbook> | z.infer<typeof chartInput>;
@@ -492,10 +498,6 @@ const worker = {
               ).catch(() => {}),
             );
         }
-        if (path === "/mcp") {
-          event("mcp_call");
-          event(sample ? "sample_run" : "real_run");
-        }
         if (!sample && result.verification?.zeroErrorProof === false) {
           const code = result.verification.errors[0]?.code;
           const rule = !code
@@ -510,7 +512,8 @@ const worker = {
         if (
           !sample &&
           result.ok === true &&
-          result.verification?.zeroErrorProof === true
+          (result.verification?.zeroErrorProof === true ||
+            (action === "chart" && "svg" in result && !result.verification))
         ) {
           event("own_data_success");
           if (
@@ -592,7 +595,8 @@ const worker = {
             ok: false,
             error: "OUT_OF_CREDITS",
             repairHint:
-              "Redeem a Polar pack or recover an existing receipt with your workspace token, then retry.",
+              "Redeem a Polar pack or recover an existing receipt with your workspace token, then retry." +
+              upgradeLinks,
             message:
               "Out of credits. Purchase a Polar credit pack (500 credits for $10 or 2,000 credits for $29) to receive a CS5H- or CS2K- license key, then redeem it at POST " +
               upgradeGuide.redeemEndpoint +

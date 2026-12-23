@@ -558,6 +558,14 @@ it("returns 402 without artifacts at exhaustion and allows free verification", a
     },
   });
   expect(r.repairHint).toContain("recover");
+  for (const link of [
+    packs.CS5H.checkoutUrl,
+    packs.CS2K.checkoutUrl,
+    mcpBody.upgrade.wiseB2bUrl,
+  ]) {
+    expect(r.repairHint).toContain(link);
+    expect(mcpBody.repairHint).toContain(link);
+  }
   expect(mcpBody.upgrade.receiptLookup).toContain("/credits/recover");
   expect(mcpBody.message).toContain("/api/v1/credits/redeem");
   expect(
@@ -802,13 +810,14 @@ it.each(["REST", "MCP"])(
         "X-ClearSheet-Sample": "1",
       }),
     ).toMatchObject({ ok: true, creditsCharged: 1 });
+    await checkEvents("verify", sample, ["sample_run"]);
     await checkEvents("verify", book, proven);
     const chart = {
       type: "bar",
       labels: ["A"],
       series: [{ name: "Units", values: [99] }],
     };
-    expect(await checkEvents("chart", { chart }, ["real_run"])).toMatchObject({
+    expect(await checkEvents("chart", { chart }, proven)).toMatchObject({
       ok: true,
     });
     await checkEvents(
@@ -822,7 +831,7 @@ it.each(["REST", "MCP"])(
     const invalid = await checkEvents(
       "compile",
       { sheets: [] },
-      mcp ? [] : ["real_run"],
+      [],
       {},
       mcp ? undefined : ["input_error", "sheets"],
     );
@@ -1518,6 +1527,25 @@ it("blocks prototype-pollution keys and excessive depth/size bounds during MCP n
   ).toThrow(/512 KB/);
 });
 
+it.each([
+  "compile_verified_xlsx",
+  "verify_spreadsheet_formulas",
+  "render_verified_svg_chart",
+  "check_credit_balance",
+  "unknown",
+])("includes checkout and Wise links in %s repair hints", async (name) => {
+  const { error } = await request("/mcp", toolCall(name, { invalid: true }));
+  expect(error.code).toBe(-32602);
+  const { repairHint, _meta } = error.data;
+  expect(_meta.upgrade.wiseB2bUrl).toMatch(/^mailto:.*Wise/);
+  for (const link of [
+    packs.CS5H.checkoutUrl,
+    packs.CS2K.checkoutUrl,
+    _meta.upgrade.wiseB2bUrl,
+  ])
+    expect(repairHint).toContain(link);
+});
+
 it("returns actionable -32602 repairHint, minimalValidExample, and Polar upgrade URLs when sheets is invalid", async () => {
   for (const invalid of [
     {},
@@ -1660,7 +1688,9 @@ it("rejects ambiguous or unsafe single rows and gives a runnable sheet repair", 
   expect(invalid.error.data.repairHint).toContain("sheets.0");
   expect(invalid.error.message).toContain(packs.CS5H.checkoutUrl);
   expect(invalid.error.message).toContain(packs.CS2K.checkoutUrl);
-  expect(invalid.error.data.repairHint.length).toBeLessThan(150);
+  expect(
+    invalid.error.data.repairHint.split(" Upgrade credits")[0].length,
+  ).toBeLessThan(150);
   const retry = await call(invalid.error.data.minimalValidExample);
   expect(JSON.parse(retry.result.content[0].text).ok).toBe(true);
 });
@@ -2141,6 +2171,7 @@ it("repairs invalid MCP sheets before telemetry or billing", async () => {
 
 const navigation = {
   "User-Agent": "Mozilla/5.0 (Macintosh) AppleWebKit/605.1.15 Safari/605.1.15",
+  "Sec-Fetch-Site": "same-origin",
   "Sec-Fetch-Mode": "navigate",
   "Sec-Fetch-Dest": "document",
   "Sec-Fetch-User": "?1",
@@ -2182,6 +2213,8 @@ it("redirects probes and fabricated referrers without counting or setting cookie
     expect(await checkoutRequest(path, navigation, "HEAD")).toBeNull();
     expect(await checkoutRequest(path, {})).toBeNull();
     const probes: Record<string, string>[] = [
+      { "Sec-Fetch-Site": "none" },
+      { "Sec-Fetch-Site": "" },
       { "Sec-Fetch-User": "" },
       { "Sec-Fetch-User": "?0" },
       { "Sec-Fetch-Mode": "cors" },
@@ -2226,7 +2259,11 @@ it.each(checkoutPaths)(
       stage: "upgrade_click",
       route: path,
     });
-    await checkoutRequest(path, { ...navigation, Referer: "" });
+    await checkoutRequest(path, {
+      ...navigation,
+      "Sec-Fetch-Site": "cross-site",
+      Referer: "",
+    });
     expect(spy).toHaveBeenCalledTimes(2);
   },
 );

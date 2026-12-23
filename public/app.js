@@ -245,7 +245,7 @@ function previewTable(sheet, values) {
   });
   table.append(body);
 }
-function disableWorkbench(disabled) {
+function disableControls(disabled) {
   document
     .querySelectorAll(
       "#workbench button,#workbench input,#paste,#spec,#switch,#workspace-form button",
@@ -258,7 +258,7 @@ async function run(action, autoDownload = false) {
   running = true;
   let charged = false;
   const retrySample = verifiedSample;
-  disableWorkbench(true);
+  disableControls(true);
   clear();
   statusBar.textContent = action === "verify" ? "Verifying…" : "Compiling…";
   try {
@@ -366,7 +366,7 @@ async function run(action, autoDownload = false) {
     show("p", e.message);
     if (charged) {
       statusBar.textContent =
-        "1 credit charged. Download failed. Compiling again costs another credit.";
+        "Workbook compiled, but your browser blocked the automatic download. Check your browser download prompt to save the file.";
       return;
     }
     statusBar.textContent =
@@ -381,7 +381,7 @@ async function run(action, autoDownload = false) {
     }
   } finally {
     running = false;
-    disableWorkbench(false);
+    disableControls(false);
     const csvPanel = $("#csv-panel");
     if (
       verifiedSample &&
@@ -407,7 +407,7 @@ $("#format").onclick = () => {
 };
 async function loadSample(name, initial = false) {
   if (initial) $("#sample").disabled = true;
-  else disableWorkbench(true);
+  else disableControls(true);
   try {
     const r = await fetch("/" + name + ".json");
     if (!r.ok) throw new Error("Sample request failed");
@@ -429,7 +429,7 @@ async function loadSample(name, initial = false) {
     if (initial) {
       preloading = false;
       $("#sample").disabled = editor.disabled;
-    } else disableWorkbench(false);
+    } else disableControls(false);
   }
   if (!initial) {
     if (name !== "sample") $("#spec-tab").onclick();

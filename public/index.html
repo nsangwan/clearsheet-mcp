@@ -3,6 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="description" content="Turn pasted tables, CSVs, or JSON data into checked Excel (.xlsx) workbooks with live =SUM() formulas and totals. Includes 100 free workbooks and MCP/API access." />
     <title>ClearSheet — Create Excel workbooks with checked formulas</title>
     <link rel="icon" href="/icon.svg" />
     <link rel="stylesheet" href="/style.css" />
@@ -229,7 +230,7 @@ Verify a workbook to see its values.</pre>
           <p>
             Pay once on Polar to receive a license key (<code>CS5H-…</code> or
             <code>CS2K-…</code>), then redeem it below. Credits never expire and
-            work in both this workbench and your MCP client.
+            work in both this browser tool and your MCP client.
           </p>
           <div class="packs">
             <a href="/checkout/CS5H" target="_blank" rel="noopener noreferrer"
@@ -265,8 +266,8 @@ Verify a workbook to see its values.</pre>
           <p id="message" role="alert"></p>
         </div>
       </section>
-      <section class="lower" id="connect">
-        <h2>MCP and API setup</h2>
+      <details class="lower" id="connect">
+        <summary style="cursor:pointer;font-weight:700;font-size:1.15rem;">Developer MCP &amp; REST API setup (Cursor, Claude, curl)</summary>
         <div>
           <p>
             Connect any MCP client to
@@ -421,8 +422,7 @@ curl -fsS https://clearsheet.pistacks.com/sample.json | curl -sS -X POST https:/
             <button data-copy>Copy install command</button>
           </div>
           <p>
-            Without a key, credits are shared by IP address. To use this
-            browser’s balance, set
+            To use this browser’s credit balance from an API or MCP client, set
             <code>Authorization: Bearer &lt;workspace key&gt;</code> in your
             client’s request headers. Keep the key out of version control.
           </p>
@@ -449,7 +449,7 @@ curl -fsS https://clearsheet.pistacks.com/sample.json | curl -sS -X POST https:/
           </form>
           <p id="feedback" role="status"></p>
         </div>
-      </section>
+      </details>
     </main>
     <footer>
       <span class="retention"
@@ -468,7 +468,7 @@ curl -fsS https://clearsheet.pistacks.com/sample.json | curl -sS -X POST https:/
           >Glama</a
         >
         <a href="https://clawhub.ai/nsangwan/skills/clearsheet-mcp">ClawHub</a>
-        <a href="https://pistacks.com">PiStack</a>
+        <a href="https://hub.pistacks.com">by PiStack</a>
       </div>
       <a href="/.well-known/mcp.json">MCP manifest ↗</a>
     </footer>

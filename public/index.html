@@ -3,8 +3,11 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="description" content="Turn pasted tables, CSVs, or JSON data into checked Excel (.xlsx) workbooks with live =SUM() formulas and totals. Includes 100 free workbooks and MCP/API access." />
-    <title>ClearSheet — Create Excel workbooks with checked formulas</title>
+    <meta
+      name="description"
+      content="Turn pasted tables, CSVs, or JSON specs into formula-checked Excel (.xlsx) workbooks that catch #DIV/0! and #REF! errors before download. Includes 100 free workbooks and MCP access."
+    />
+    <title>ClearSheet — Formula-Checked Excel (.xlsx) Workbooks &amp; MCP Server</title>
     <link rel="icon" href="/icon.svg" />
     <link rel="stylesheet" href="/style.css" />
     <script
@@ -15,32 +18,68 @@
     <script type="module" src="/app.js"></script>
   </head>
   <body>
-    <header>
+    <header class="site-hdr">
       <nav>
-        <a class="brand" href="/"
-          ><img src="/icon.svg" width="37" alt="" />ClearSheet</a
-        ><a href="#connect">MCP &amp; API</a>
-        <a href="#credits" class="balance"
-          ><span id="balance">—</span> credits</a
-        >
+        <a class="brand" href="/">
+          <img src="/icon.svg" width="34" height="34" alt="" />
+          <span>ClearSheet</span>
+          <span class="brand-badge">XLSX Formula Gate</span>
+        </a>
+        <a class="nav-link" href="#connect">MCP &amp; API</a>
+        <a href="#credits" class="balance"><span id="balance">—</span> credits</a>
       </nav>
     </header>
-    <main>
+
+    <div class="bezel-band">
       <section class="hero">
-        <h1>Turn your table into an Excel workbook</h1>
-        <p>
-          <a href="#workbench">Paste a table, upload CSV or TSV</a> or send data
-          via <a href="#connect">MCP</a>. Download an .xlsx with
-          <code>=SUM(...)</code> totals and see the formula check summary.
-        </p>
-        <p class="price">
-          You get 100 free credits without a card. Samples and formula checks
-          are free. Creating a custom .xlsx costs 1 credit.
-          <a href="#credits"
-            >Polar packs are $10 for 500 credits or $29 for 2,000.</a
-          >
-        </p>
+        <div class="hero-copy">
+          <div class="kicker">PRE-COMPILE FORMULA &amp; ASSERTION VERIFIER</div>
+          <h1>Ship Excel workbooks whose formulas are proven before download</h1>
+          <p>
+            AI agents and scripts routinely export dead hardcoded totals or hidden
+            <code>#DIV/0!</code> bombs. <a href="#workbench">Paste CSV/TSV rows</a>
+            or connect <a href="#connect">Cursor &amp; Claude via MCP</a> to evaluate
+            every <code>=SUM()</code> and cross-sheet balance check before generating
+            the <code>.xlsx</code> file.
+          </p>
+          <p class="price">
+            100 free credits included without a card. Formula checks and samples
+            always cost 0 credits; downloading a custom <code>.xlsx</code> costs 1
+            credit.
+            <a href="#credits">Top-up packs: $10 / 500 or $29 / 2,000 credits.</a>
+          </p>
+        </div>
+
+        <aside class="specimen" aria-label="Caught spreadsheet formula error specimen">
+          <div class="spec-hdr">
+            <span>CAUGHT PRE-EXPORT TRACE</span>
+            <span class="spec-pill">0 CREDITS ON ERROR</span>
+          </div>
+          <div class="spec-row spec-fail">
+            <div class="spec-cell">
+              <strong>Departments!D2 · #DIV/0! Blocked</strong>
+              <span>BLOCKED</span>
+            </div>
+            <p>
+              <code>=(C2-B2)/B2</code> where Marketing <code>Budget B2 = 0</code> &amp;
+              <code>Actual C2 = 20,400</code> caught before CFO export.
+            </p>
+          </div>
+          <div class="spec-row spec-pass">
+            <div class="spec-cell">
+              <strong>Summary!C5 = Departments!C6 ($112,500)</strong>
+              <span>VERIFIED</span>
+            </div>
+            <p>
+              Cross-sheet ledger assertion and <code>Revenue!D6 = SUM(D2:D5)</code>
+              (<code>$103,000</code>) evaluate cleanly with SHA-256 seal.
+            </p>
+          </div>
+        </aside>
       </section>
+    </div>
+
+    <main>
       <section id="workbench" aria-label="Create a workbook">
         <div class="desk">
           <div class="pane">
@@ -61,46 +100,50 @@
                   aria-controls="spec-panel"
                   tabindex="-1"
                 >
-                  JSON
+                  JSON Spec
                 </button>
               </div>
+              <small class="pane-tag">1 · Input &amp; Rules</small>
             </div>
             <div id="csv-panel" role="tabpanel" aria-labelledby="import">
               <form id="import-form">
-                <label for="paste"
-                  >Paste rows with headers or drop a file here</label
+                <label class="field-title" for="paste"
+                  >Paste rows with headers or drop a <code>.csv</code> /
+                  <code>.tsv</code> file</label
                 >
                 <textarea
                   id="paste"
                   spellcheck="false"
-                  rows="3"
-                  placeholder="Item,Amount&#10;Coffee,12&#10;Tea,8"
+                  rows="4"
+                  placeholder="Quarter,Sales,Costs&#10;Q1,42000,26000&#10;Q2,58000,30000"
                 ></textarea>
-                <label class="file-picker">
-                  <span>Choose CSV or TSV</span>
-                  <span id="filename"></span>
-                  <input
-                    id="file"
-                    type="file"
-                    accept=".csv,.tsv"
-                    aria-label="Choose CSV or TSV file"
-                  />
-                </label>
-                <label class="sheet-name"
-                  >Sheet name
-                  <input id="sheet-name" value="Data" maxlength="31"
-                /></label>
+                <div class="import-controls">
+                  <label class="file-picker">
+                    <span>Choose CSV or TSV</span>
+                    <span id="filename"></span>
+                    <input
+                      id="file"
+                      type="file"
+                      accept=".csv,.tsv"
+                      aria-label="Choose CSV or TSV file"
+                    />
+                  </label>
+                  <label class="sheet-name"
+                    >Sheet
+                    <input id="sheet-name" value="Data" maxlength="31"
+                  /></label>
+                </div>
                 <label class="totals"
-                  ><input id="totals" type="checkbox" checked /> Add a totals
-                  row for numeric columns</label
+                  ><input id="totals" type="checkbox" checked /> Append live
+                  <code>=SUM()</code> totals row on numeric columns</label
                 >
                 <div id="import-preview" role="status"></div>
                 <div id="import-error" role="alert"></div>
                 <div class="sources">
                   <button id="convert" class="primary">
-                    Check formulas for free
+                    Verify formulas (0 credits)
                   </button>
-                  <button type="button" id="sample">Try sample</button>
+                  <button type="button" id="sample">Load Q1–Q4 sample</button>
                 </div>
               </form>
             </div>
@@ -135,7 +178,7 @@
                   aria-selected="true"
                   aria-controls="output"
                 >
-                  Preview
+                  Sheet Preview
                 </button>
                 <button
                   role="tab"
@@ -144,7 +187,7 @@
                   aria-controls="json-panel"
                   tabindex="-1"
                 >
-                  JSON
+                  Evaluated Cells
                 </button>
               </div>
               <small id="state">Example preview</small>
@@ -156,7 +199,7 @@
               tabindex="0"
               hidden
             >
-Verify a workbook to see its values.</pre>
+Verify a workbook to inspect calculated cell values.</pre>
             <div
               id="output"
               role="tabpanel"
@@ -164,7 +207,7 @@ Verify a workbook to see its values.</pre>
               tabindex="0"
               aria-live="polite"
             >
-              <h2>Quarterly revenue</h2>
+              <h2>Revenue · Verified Formula Preview</h2>
               <table class="example">
                 <thead>
                   <tr>
@@ -210,73 +253,87 @@ Verify a workbook to see its values.</pre>
                 </tfoot>
               </table>
               <p>
-                Excel calculates total profit with <code>=SUM(D2:D5)</code>.
+                Live formula <code>=SUM(D2:D5)</code> evaluates to
+                <strong>$103,000</strong> inside Excel rather than static text.
               </p>
             </div>
             <div id="status" aria-live="polite">
-              Check your data to preview the workbook before downloading.
+              Verify your rows or click a preset below to test the formula gate.
             </div>
           </div>
         </div>
         <details class="examples">
-          <summary>More sample workbooks</summary>
-          <button id="month-end">Check month-end profit and loss</button>
-          <button id="broken-formula">See a formula error</button>
+          <summary>Test multi-sheet P&amp;L close or caught #DIV/0! specimen</summary>
+          <div class="example-btns">
+            <button type="button" id="month-end">
+              Load Nov 2026 2-sheet P&amp;L close (assertions + SVG chart)
+            </button>
+            <button type="button" id="broken-formula">
+              Trigger caught #DIV/0! budget error (0 credits)
+            </button>
+          </div>
         </details>
       </section>
+
       <section class="lower" id="credits">
-        <h2>Credit packs</h2>
         <div>
+          <div class="sec-kicker">PAY-PER-COMPILE LEDGER</div>
+          <h2>Non-expiring credit packs</h2>
           <p>
-            Pay once on Polar to receive a license key (<code>CS5H-…</code> or
-            <code>CS2K-…</code>), then redeem it below. Credits never expire and
-            work in both this browser tool and your MCP client.
+            Buy once via Polar to receive a <code>CS5H-…</code> or
+            <code>CS2K-…</code> license key. Credits never expire and share the
+            same balance across browser downloads and MCP agents.
           </p>
+        </div>
+        <div>
           <div class="packs">
             <a href="/checkout/CS5H" target="_blank" rel="noopener noreferrer"
               ><span class="pack-meta"
-                ><span>500 credits</span
+                ><span>500 workbook credits</span
                 ><small class="pack-note"
-                  >$0.02 / workbook · Never expires</small
+                  >$0.02 / .xlsx · Never expires</small
                 ></span
               ><strong>$10 ↗</strong></a
             ><a href="/checkout/CS2K" target="_blank" rel="noopener noreferrer"
               ><span class="pack-meta"
-                ><span>2,000 credits</span
+                ><span>2,000 workbook credits</span
                 ><small class="pack-note"
-                  >$0.0145 / workbook · For MCP &amp; batch runs</small
+                  >$0.0145 / .xlsx · Built for MCP &amp; close pipelines</small
                 ></span
               ><strong>$29 ↗</strong></a
             >
           </div>
-          <p>
-            Save your <a href="#key">workspace key</a> before redeeming. This
-            browser stores it locally. Anyone with the key can spend your
-            credits.
+          <p class="key-note">
+            Save your <a href="#key">workspace token</a> before redeeming—this
+            browser stores it locally so you can attach the same balance to
+            Cursor or Claude.
           </p>
           <form id="redeem">
             <input
               type="password"
               autocomplete="off"
               aria-label="Polar license key"
-              placeholder="CS5H-… or CS2K-…"
+              placeholder="Paste CS5H-… or CS2K-… license key"
               required
             /><button class="primary">Redeem license</button>
           </form>
           <p id="message" role="alert"></p>
         </div>
       </section>
-      <details class="lower" id="connect">
-        <summary style="cursor:pointer;font-weight:700;font-size:1.15rem;">Developer MCP &amp; REST API setup (Cursor, Claude, curl)</summary>
-        <div>
+
+      <details class="lower connect-drawer" id="connect">
+        <summary class="connect-summary">
+          Connect Cursor, Claude Code, Claude Desktop, or curl over Streamable HTTP MCP
+        </summary>
+        <div class="connect-body">
           <p>
-            Connect any MCP client to
+            Point any MCP client at
             <code>https://clearsheet.pistacks.com/mcp</code>
-            — includes 100 free compiles, with formula verification always free.
+            — includes 100 free compiles, and formula verification stays free.
           </p>
           <label class="include-key"
-            ><input id="include-key" type="checkbox" /> Include my workspace key
-            in the snippets below (keeps your credits private)</label
+            ><input id="include-key" type="checkbox" /> Embed this browser’s
+            workspace key in the snippets below</label
           >
           <div role="tablist" aria-label="Setup instructions">
             <button
@@ -331,9 +388,8 @@ Verify a workbook to see its values.</pre>
             tabindex="0"
           >
             <p>
-              Merge this into <code>.cursor/mcp.json</code> in your project.
-              Enable ClearSheet in Cursor and ask the agent to compile or verify
-              a workbook.
+              Merge into <code>.cursor/mcp.json</code> and ask Cursor to verify
+              or compile an Excel workbook.
             </p>
             <pre id="cursor-snippet">
 {
@@ -353,8 +409,7 @@ Verify a workbook to see its values.</pre>
             hidden
           >
             <p>
-              Run this in your terminal to register ClearSheet as a remote HTTP
-              MCP server in Claude Code.
+              Register ClearSheet as a remote HTTP MCP server in Claude Code:
             </p>
             <pre id="claude-code-snippet">
 claude mcp add --transport http clearsheet https://clearsheet.pistacks.com/mcp</pre>
@@ -369,18 +424,11 @@ claude mcp add --transport http clearsheet https://clearsheet.pistacks.com/mcp</
           >
             <ol>
               <li>Open Settings → Connectors → Add custom connector.</li>
-              <li>Name it ClearSheet, paste the URL below and click Add.</li>
-              <li>
-                Enable ClearSheet in the chat and ask Claude to verify or
-                compile a workbook.
-              </li>
+              <li>Name it ClearSheet, paste the endpoint URL, and click Add.</li>
+              <li>Ask Claude to verify formulas and compile your workbook.</li>
             </ol>
             <pre>https://clearsheet.pistacks.com/mcp</pre>
             <button data-copy>Copy MCP URL</button>
-            <p>
-              For a local stdio-only setup, use an MCP bridge such as
-              <code>mcp-remote</code> with this URL.
-            </p>
           </div>
           <div
             role="tabpanel"
@@ -390,19 +438,14 @@ claude mcp add --transport http clearsheet https://clearsheet.pistacks.com/mcp</
             hidden
           >
             <p>
-              Compile the unmodified Revenue sample for 0 credits. The response
-              includes the Excel file as base64.
+              Compile the unmodified Revenue sample for 0 credits (returns
+              base64 <code>.xlsx</code> + verification summary):
             </p>
             <pre id="rest-snippet">
 curl -fsS https://clearsheet.pistacks.com/sample.json | curl -sS -X POST https://clearsheet.pistacks.com/api/v1/compile \
   -H 'Content-Type: application/json' \
   --data-binary @-</pre>
             <button data-copy>Copy curl</button>
-            <p>
-              Successful compiles of edited samples or your own data cost 1
-              credit. Use
-              <code>/api/v1/verify</code> to check formulas for free.
-            </p>
           </div>
           <div
             role="tabpanel"
@@ -415,29 +458,25 @@ curl -fsS https://clearsheet.pistacks.com/sample.json | curl -sS -X POST https:/
               Install the
               <a href="https://clawhub.ai/nsangwan/skills/clearsheet-mcp"
                 >ClearSheet skill from ClawHub ↗</a
-              >
-              in your OpenClaw workspace.
+              >:
             </p>
             <pre>npx clawhub install nsangwan/clearsheet-mcp</pre>
             <button data-copy>Copy install command</button>
           </div>
-          <p>
-            To use this browser’s credit balance from an API or MCP client, set
-            <code>Authorization: Bearer &lt;workspace key&gt;</code> in your
-            client’s request headers. Keep the key out of version control.
-          </p>
-          <button id="key">Copy workspace key</button>
-          <button
-            id="switch"
-            aria-expanded="false"
-            aria-controls="workspace-form"
-          >
-            Switch workspace
-          </button>
+          <div class="ws-actions">
+            <button id="key">Copy workspace key</button>
+            <button
+              id="switch"
+              aria-expanded="false"
+              aria-controls="workspace-form"
+            >
+              Switch workspace
+            </button>
+          </div>
           <form id="workspace-form" hidden>
             <label for="workspace-key"
-              >Save your current key first. Paste the new workspace key
-              below.</label
+              >Save your current key first, then paste the workspace key to
+              switch:</label
             >
             <input
               type="password"
@@ -451,14 +490,15 @@ curl -fsS https://clearsheet.pistacks.com/sample.json | curl -sS -X POST https:/
         </div>
       </details>
     </main>
+
     <footer>
       <span class="retention"
-        >For quality checks, we keep worksheet and error counts from real runs
-        for 30 days. These records exclude cell contents and sheet names.</span
+        >Run diagnostics keep only worksheet and error counts for 30 days—never
+        cell contents or sheet names.</span
       >
-      <span>ClearSheet</span>
+      <span>ClearSheet MCP</span>
       <div class="listings">
-        <span>Listed on</span>
+        <span>Registry:</span>
         <a
           href="https://registry.modelcontextprotocol.io/v0.1/servers/io.github.nsangwan%2Fclearsheet-mcp/versions/latest"
           >Official MCP Registry</a

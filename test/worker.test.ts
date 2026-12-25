@@ -286,7 +286,7 @@ it("links each credit pack to its tracking context and lists agent integrations"
   const response = await exports.default.fetch(origin + "/");
   const skill = "https://clawhub.ai/nsangwan/skills/clearsheet-mcp";
   const selectors = [
-    "#editor button#sample",
+    ".hero button#sample",
     "#editor button#month-end",
     "#editor button#broken-formula",
     'head script[defer][src="https://ops.pistacks.com/beacon.js"][data-app="clearsheet-mcp"]',
@@ -652,7 +652,7 @@ it("offers a hero sample link and a runnable anonymous compile alongside client 
   const html = await (await exports.default.fetch(origin + "/")).text();
   expect(html).not.toMatch(/workbench|deterministic|non-summing|socrata|strictly unbundled|evidence graph|discrepancy sheet|co-pilot/i);
   expect(html).toContain("Need a lower price? Tell us what's fair.");
-  expect(html).toMatch(/checkout\/CS2K[^]*?<\/a\s*>\s*<\/div>\s*<details class="price-feedback">/);
+  expect(html).toMatch(/checkout\/CS5H[^]*?<\/a\s*>\s*<details class="price-feedback">/);
   const hero = html.split('<section class="hero">')[1].split("</section>")[0];
   expect(hero).toContain('href="#editor"');
   expect(hero).toContain("100 free credits without a card");
@@ -2182,6 +2182,7 @@ it("repairs invalid MCP sheets before telemetry or billing", async () => {
 });
 
 const navigation = {
+  "CF-Connecting-IP": "192.0.2.7",
   "User-Agent": "Mozilla/5.0 (Macintosh) AppleWebKit/605.1.15 Safari/605.1.15",
   "Sec-Fetch-Site": "same-origin",
   "Sec-Fetch-Mode": "navigate",
@@ -2225,6 +2226,7 @@ it("redirects probes and fabricated referrers without counting or setting cookie
     expect(await checkoutRequest(path, navigation, "HEAD")).toBeNull();
     expect(await checkoutRequest(path, {})).toBeNull();
     const probes: Record<string, string>[] = [
+      { "CF-Connecting-IP": "" },
       { "Sec-Fetch-Site": "cross-site" },
       { "Sec-Fetch-Site": "same-site" },
       { "Sec-Fetch-Site": "none" },
@@ -2271,6 +2273,7 @@ it.each(checkoutPaths)(
       app: "clearsheet-mcp",
       kind: "funnel",
       stage: "upgrade_click",
+      ipHash: expect.stringMatching(/^[a-f0-9]{16}$/),
       route: path,
     });
     await checkoutRequest(path, {
@@ -2519,5 +2522,41 @@ it("publishes usable sheets examples for workbook and range tools", async () => 
     const sheets = tool.inputSchema.properties.sheets;
     expect(sheets.examples[0]).toEqual([{ name: "Sheet1", rows: [[1]] }]);
     expect(sheets.description).toContain(JSON.stringify(sheets.examples[0]));
+  }
+});
+
+it("labels MCP discovery without counting workbook runs", async () => {
+  const spy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response());
+  for (const method of ["initialize", "ping", "tools/list"]) {
+    const { result } = await request(
+      "/mcp",
+      {
+        jsonrpc: "2.0",
+        id: 1,
+        method,
+        params: method === "initialize" ? { clientInfo: { name: "Cursor" } } : {},
+      },
+      undefined,
+      { "x-ops-telemetry-test": "1" },
+    );
+    expect(result._meta.upgrade.defaultPack).toBe("CS5H");
+    if (method === "tools/list") {
+      for (const tool of result.tools)
+        expect(tool.description).toMatch(/\$10 one-time.*checkout\/CS5H.*\$29.*checkout\/CS2K/);
+    }
+  }
+  const events = spy.mock.calls.map(([, init]) => JSON.parse(String(init?.body)));
+  expect(events.map(e => [e.stage, e.toolName, e.clientInfo.name])).toEqual([
+    ["mcp_call", "initialize", "cursor"],
+    ["mcp_call", "ping", "unknown"],
+    ["mcp_call", "tools/list", "unknown"],
+  ]);
+});
+
+it("puts the one-time pack first in REST repair guidance", async () => {
+  for (const input of [{ sheets: [] }, broken]) {
+    const response = await post("verify", input);
+    expect(response.repairHint).toMatch(/\$10 one-time.*checkout\/CS5H.*\$29.*checkout\/CS2K/);
+    expect(response.upgrade.defaultPack).toBe("CS5H");
   }
 });

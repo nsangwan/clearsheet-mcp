@@ -50,7 +50,7 @@ Stop after verification. A successful compile costs one credit. Verification is 
 
 Each new identity starts with 100 free credits. Without a key, callers sharing an IP address share a balance. Polar packs add 500 credits for $10 (`CS5H`) or 2,000 for $29 (`CS2K`).
 
-ClearSheet does not accept `X-License-Key` on `/mcp`. Redeem the Polar license once in the ClearSheet workbench. To use that balance in Cline, add the following property inside `mcpServers.clearsheet`, using the private workspace key from the same workbench. Keep the key out of chat and version control.
+ClearSheet does not accept `X-License-Key` on `/mcp`. Redeem the Polar license once in the ClearSheet web app. To use that balance in Cline, add the following property inside `mcpServers.clearsheet`, using the private workspace key from the same web app. Keep the key out of chat and version control.
 
 ```json
 {

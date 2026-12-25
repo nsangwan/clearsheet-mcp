@@ -134,37 +134,31 @@ function runSummary(result) {
   if (result.error === "OUT_OF_CREDITS") appendPacks(banner);
 }
 const packFeedback = $("#credits .price-feedback");
-const feedbackTemplate = packFeedback.cloneNode(true);
-function priceFeedback(details = feedbackTemplate.cloneNode(true)) {
-  details.onsubmit = async (event) => {
-    event.preventDefault();
-    const form = event.target;
-    const button = form.querySelector("button");
-    const message = form.querySelector("[role=status]");
-    if (button.disabled) return;
-    button.disabled = true;
-    message.textContent = "Sending…";
-    try {
-      const response = await fetch("/api/price-feedback", {
-        method: "POST",
-        redirect: "error",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(Object.fromEntries(new FormData(form))),
-      });
-      if (!response.ok) throw new Error();
-      form.reset();
-      message.textContent = "Thanks for sharing your feedback.";
-    } catch {
-      message.textContent =
-        "Couldn’t send feedback. Check your email and price, then try again.";
-    } finally {
-      button.disabled = false;
-    }
-  };
-  return details;
-}
-priceFeedback(packFeedback);
-$(".hero .price").after(priceFeedback());
+packFeedback.onsubmit = async (event) => {
+  event.preventDefault();
+  const form = event.target;
+  const button = form.querySelector("button");
+  const message = form.querySelector("[role=status]");
+  if (button.disabled) return;
+  button.disabled = true;
+  message.textContent = "Sending…";
+  try {
+    const response = await fetch("/api/price-feedback", {
+      method: "POST",
+      redirect: "error",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(Object.fromEntries(new FormData(form))),
+    });
+    if (!response.ok) throw new Error();
+    form.reset();
+    message.textContent = "Thanks for sharing your feedback.";
+  } catch {
+    message.textContent =
+      "Couldn’t send feedback. Check your email and price, then try again.";
+  } finally {
+    button.disabled = false;
+  }
+};
 
 function appendPacks(panel) {
   const links = document.createElement("div");
@@ -175,7 +169,6 @@ function appendPacks(panel) {
     links.append(link);
   }
   panel.append(links);
-  panel.append(priceFeedback());
 }
 function previewTable(sheet, values) {
   const rows = sheet.rows ?? sheet.data;
@@ -378,7 +371,7 @@ async function run(action, autoDownload = false) {
       !csvPanel.hidden &&
       globalThis.matchMedia?.("(max-width: 800px)").matches
     )
-      csvPanel.scrollIntoView({ block: "start" });
+      $("#paste").scrollIntoView({ block: "start" });
     else statusBar.scrollIntoView({ block: "nearest" });
   }
 }

@@ -90,12 +90,28 @@ try {
     [1440, 900],
   ]) {
     await page.setViewportSize({ width, height });
+    const actions = [];
+    const track = (req) => {
+      const path = new URL(req.url()).pathname;
+      if (/^\/(checkout\/|api\/v1\/(verify|compile))/.test(path) ||
+          /sample_run|upgrade_click/.test(req.postData() ?? ""))
+        actions.push(path);
+    };
+    page.on("request", track);
     await page.goto(target.href);
+    await page.waitForSelector("#sample:enabled");
+    assert.deepEqual(actions, []);
+    if (width === 390 || width === 1440) {
+      const button = await page.locator("#sample").boundingBox();
+      assert.ok(button && button.y >= 0 && button.y + button.height <= height);
+    }
     await page.fill("#paste", draft);
     await page.click("#sample");
     await page.getByRole("button", { name: /sample .*0 credits/i }).waitFor({
       timeout: 5000,
     });
+    page.off("request", track);
+    assert.deepEqual(actions, ["/api/v1/verify"]);
     assert.equal(await page.getAttribute("#import", "aria-selected"), "true");
     assert.equal(await page.inputValue("#paste"), draft);
     for (const selector of [
@@ -121,7 +137,7 @@ try {
           item.previousElementSibling.getBoundingClientRect().bottom,
       ]),
     ),
-    Array(3).fill([false, "Need a lower price? Tell us what's fair.", 14]),
+    [[false, "Need a lower price? Tell us what's fair.", 14]],
   );
   let submissions = 0;
   await page.route("**/api/price-feedback", (route) => {
@@ -145,7 +161,7 @@ try {
       .getByText("Thanks for sharing your feedback.")
       .waitFor({ timeout: 3000 });
   }
-  assert.equal(submissions, 3);
+  assert.equal(submissions, 1);
   assert.deepEqual(upgrades, []);
   assert.deepEqual(errors, []);
 } finally {

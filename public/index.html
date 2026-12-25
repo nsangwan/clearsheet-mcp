@@ -42,10 +42,11 @@
             every <code>=SUM()</code> and cross-sheet balance check before generating
             the <code>.xlsx</code> file.
           </p>
+          <button type="button" id="sample" class="primary">Verify sample workbook · Free</button>
           <p class="price">
             You get 100 free credits without a card. Samples and formula checks are free.
             Downloading a custom <code>.xlsx</code> costs 1 credit.
-            <a href="#credits">Buy credits at $10 for 500 credits or $29 for 2,000.</a>
+            <a href="#credits">See one-time packs · $10 for 500 credits or $29 for 2,000.</a>
           </p>
         </div>
 
@@ -142,7 +143,6 @@
                   <button id="convert" class="primary">
                     Verify formulas (0 credits)
                   </button>
-                  <button type="button" id="sample">Load Q1–Q4 sample</button>
                 </div>
               </form>
             </div>
@@ -286,14 +286,26 @@ Verify a workbook to inspect calculated cell values.</pre>
         </div>
         <div>
           <div class="packs">
-            <a href="/checkout/CS5H" target="_blank" rel="noopener noreferrer"
-              ><span class="pack-meta"
-                ><span>500 workbook credits</span
-                ><small class="pack-note"
-                  >$0.02 / .xlsx · Never expires</small
-                ></span
-              ><strong>$10 ↗</strong></a
-            ><a href="/checkout/CS2K" target="_blank" rel="noopener noreferrer"
+            <div>
+              <a href="/checkout/CS5H" target="_blank" rel="noopener noreferrer"
+                ><span class="pack-meta"
+                  ><span>500 workbook credits · One-time</span
+                  ><small class="pack-note"
+                    >$0.02 / .xlsx · Never expires</small
+                  ></span
+                ><strong>$10 ↗</strong></a>
+              <details class="price-feedback">
+                <summary>Need a lower price? Tell us what's fair.</summary>
+                <form method="post" action="/api/price-feedback">
+                  <label>Email<input type="email" name="email" autocomplete="email" required maxlength="254"></label>
+                  <label>What would you pay?<input name="targetPrice" placeholder="e.g. $5 for 500 credits" required maxlength="120"></label>
+                  <label>Note (optional)<textarea name="note" rows="2" maxlength="1000"></textarea></label>
+                  <button type="submit">Send feedback</button>
+                  <span role="status"></span>
+                </form>
+              </details>
+            </div>
+            <a href="/checkout/CS2K" target="_blank" rel="noopener noreferrer"
               ><span class="pack-meta"
                 ><span>2,000 workbook credits</span
                 ><small class="pack-note"
@@ -302,16 +314,6 @@ Verify a workbook to inspect calculated cell values.</pre>
               ><strong>$29 ↗</strong></a
             >
           </div>
-          <details class="price-feedback">
-            <summary>Need a lower price? Tell us what's fair.</summary>
-            <form method="post" action="/api/price-feedback">
-              <label>Email<input type="email" name="email" autocomplete="email" required maxlength="254"></label>
-              <label>What would you pay?<input name="targetPrice" placeholder="e.g. $5 for 500 credits" required maxlength="120"></label>
-              <label>Note (optional)<textarea name="note" rows="2" maxlength="1000"></textarea></label>
-              <button type="submit">Send feedback</button>
-              <span role="status"></span>
-            </form>
-          </details>
           <p class="key-note">
             Save your <a href="#key">workspace token</a> before redeeming—this
             browser stores it locally so you can attach the same balance to

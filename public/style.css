@@ -196,23 +196,8 @@ p {
   color: #ffffff;
 }
 
-.hero .price-feedback {
-  color: #94a8be;
-}
-
-.hero .price-feedback summary {
-  color: #cbd5e1;
-}
-
-.hero .price-feedback form {
-  background: var(--bezel);
-  padding: 12px;
-  border: 1px solid var(--bezel-line);
-  border-radius: 8px;
-}
-
-.hero .price-feedback label {
-  color: #e2e8f0;
+#sample {
+  margin-top: 14px;
 }
 
 .specimen {
@@ -825,10 +810,6 @@ summary {
   text-decoration: none;
 }
 
-.run-links a:first-child {
-  border-color: var(--gold-border);
-}
-
 .run-links .pack-note {
   display: none;
 }
@@ -869,6 +850,17 @@ form {
   border-radius: 10px;
   gap: 12px;
   box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+}
+
+.packs {
+  align-items: start;
+}
+
+.packs a[href="/checkout/CS5H"],
+.run-links a:first-child {
+  background: var(--gold);
+  color: #0b1320;
+  border-color: var(--gold-border);
 }
 
 .pack-meta {
@@ -959,19 +951,10 @@ form input {
 }
 
 .price-feedback {
-  margin-top: 12px;
+  margin-top: 14px;
   font-size: 13.5px;
   color: var(--ink-2);
   min-width: 0;
-}
-
-#status:has(.price-feedback) {
-  row-gap: 12px;
-}
-
-#status .price-feedback {
-  flex: 0 0 100%;
-  margin-top: 0;
 }
 
 .price-feedback form {
@@ -1080,15 +1063,6 @@ footer > a {
     gap: 10px;
     font-size: 13px;
   }
-}
-
-#status:has(.price-feedback) {
-  row-gap: 14px;
-}
-
-#status .price-feedback {
-  flex: 0 0 100%;
-  margin-top: 0;
 }
 
 details:not([open]) > :not(summary) {

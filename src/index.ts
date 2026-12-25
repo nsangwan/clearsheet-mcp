@@ -88,7 +88,7 @@ const llmsTxt = [
   "- Free tier: 100 free compile credits (no card required); formula verification, SVG charts, and built-in samples are always free.",
   ...publicPacks.map(
     (p) =>
-      `- ${p.id}: ${p.credits} credits for $${p.priceUsd} — ${p.checkoutUrl}`,
+      `- ${p.id}: ${p.credits} credits for $${p.priceUsd} one-time — ${p.checkoutUrl}`,
   ),
   "- Redeem license keys via POST " +
     root +
@@ -109,7 +109,7 @@ const failure = (
       error,
       creditsCharged: 0,
       ...([400, 409, 415].includes(status)
-        ? { repairHint, upgrade: upgradeGuide }
+        ? { repairHint: repairHint + upgradeLinks, upgrade: upgradeGuide }
         : {}),
     },
     status,
@@ -175,6 +175,7 @@ function isCheckoutClick({ method, headers }: Request) {
   const ua = headers.get("User-Agent") ?? "";
   return (
     method === "GET" &&
+    !!headers.get("CF-Connecting-IP") &&
     headers.get("Sec-Fetch-Mode") === "navigate" &&
     headers.get("Sec-Fetch-Dest") === "document" &&
     headers.get("Sec-Fetch-User") === "?1" &&
@@ -571,7 +572,8 @@ const worker = {
           return {
             ...result,
             repairHint:
-              "Fix the reported formula or assertion errors, then verify again for free.",
+              "Fix the reported formula or assertion errors, then verify again for free." +
+              upgradeLinks,
             upgrade: upgradeGuide,
           };
         return result;
@@ -641,7 +643,7 @@ const worker = {
               "Redeem a Polar pack or recover an existing receipt with your workspace token, then retry." +
               upgradeLinks,
             message:
-              "Out of credits. Purchase a Polar credit pack (500 credits for $10 or 2,000 credits for $29) to receive a CS5H- or CS2K- license key, then redeem it at POST " +
+              "Out of credits. Purchase a one-time Polar credit pack (500 credits for $10 or 2,000 credits for $29) to receive a CS5H- or CS2K- license key, then redeem it at POST " +
               upgradeGuide.redeemEndpoint +
               " with Authorization: Bearer <workspace-key> or at " +
               upgradeGuide.webUrl +
@@ -660,7 +662,10 @@ const worker = {
           htmlReport,
         };
       }
-      if (path === "/mcp") return await rpc(body, run);
+      if (path === "/mcp")
+        return await rpc(body, run, (method, client) =>
+          event("mcp_call", method, client),
+        );
       const action = path.replace(/^\/api\/v1\//, "");
       if (action !== "compile" && action !== "verify" && action !== "chart")
         return failure("Not found", 404);

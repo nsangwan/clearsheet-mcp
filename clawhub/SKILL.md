@@ -31,4 +31,4 @@ Connect over Streamable HTTP to `https://clearsheet.pistacks.com/mcp`. Use the w
 }
 ```
 
-Discovery is available at `https://clearsheet.pistacks.com/.well-known/mcp.json`. Direct users to the workbench for license redemption.
+Discovery is available at `https://clearsheet.pistacks.com/.well-known/mcp.json`. Direct users to the web app for license redemption.

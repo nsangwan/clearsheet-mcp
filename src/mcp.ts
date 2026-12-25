@@ -33,7 +33,7 @@ export const minimalChartExample = {
 const workbookExample = JSON.stringify(minimalWorkbookExample);
 const chartExample = JSON.stringify(minimalChartExample);
 const upgradeSummary =
-  " Upgrade credits (100 free included): $10 (500 credits, CS5H) " +
+  " Upgrade credits (100 free included): $10 one-time (500 credits, CS5H) " +
   packs.CS5H.checkoutUrl +
   " | $29 (2,000 credits, CS2K) " +
   packs.CS2K.checkoutUrl;
@@ -50,6 +50,7 @@ export const upgradeInfo = {
   chartCostCredits: 0,
   sampleCompileCostCredits: 0,
   freeCredits: 100,
+  defaultPack: "CS5H",
   packs: publicPacks,
   CS5H: packs.CS5H.checkoutUrl,
   CS2K: packs.CS2K.checkoutUrl,
@@ -113,7 +114,7 @@ export const tools = definitions.map(([name, action, description, schema]) => {
   describe(inputSchema);
   return {
     name,
-    description,
+    description: description + upgradeSummary,
     inputSchema,
     annotations: {
       readOnlyHint: action !== "compile",
@@ -733,6 +734,7 @@ export async function rpc(
     toolName: string,
     clientName?: unknown,
   ) => Promise<{ ok: boolean }>,
+  discover: (method: string, client: unknown) => void,
 ) {
   const r = z
     .object({
@@ -775,6 +777,9 @@ export async function rpc(
   if (!r.success) return error(-32600, "Invalid request");
   const { id, method, params = {} } = r.data;
   if (id === undefined) return new Response(null, { status: 202 });
+  const client = plain(params.clientInfo) ? params.clientInfo.name : undefined;
+  if (method === "initialize" || method === "ping" || method === "tools/list")
+    discover(method, client);
   if (method === "initialize") {
     return send({
       protocolVersion:
@@ -850,14 +855,8 @@ export async function rpc(
         data,
       );
     }
-    // Only executed tools contribute to the funnel or verifier telemetry.
     validated = true;
-    const result = await run(
-      action,
-      input,
-      tool[0],
-      plain(params.clientInfo) ? params.clientInfo.name : undefined,
-    );
+    const result = await run(action, input, tool[0], client);
     return send({
       content: [{ type: "text", text: JSON.stringify(result) }],
       isError: !result.ok,

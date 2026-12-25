@@ -29,7 +29,7 @@
       <section class="hero">
         <h1>Turn your table into an Excel workbook</h1>
         <p>
-          <a href="#workbench">Paste a table, upload CSV or TSV</a> or send data
+          <a href="#editor">Paste a table, upload CSV or TSV</a> or send data
           via <a href="#connect">MCP</a>. Download an .xlsx with
           <code>=SUM(...)</code> totals and see the formula check summary.
         </p>
@@ -41,7 +41,7 @@
           >
         </p>
       </section>
-      <section id="workbench" aria-label="Create a workbook">
+      <section id="editor" aria-label="Create a workbook">
         <div class="desk">
           <div class="pane">
             <div class="bar">
@@ -249,6 +249,16 @@ Verify a workbook to see its values.</pre>
               ><strong>$29 ↗</strong></a
             >
           </div>
+          <details class="price-feedback">
+            <summary>Need a lower price? Tell us what's fair.</summary>
+            <form method="post" action="/api/price-feedback">
+              <label>Email<input type="email" name="email" autocomplete="email" required maxlength="254"></label>
+              <label>What would you pay?<input name="targetPrice" placeholder="e.g. $5 for 500 credits" required maxlength="120"></label>
+              <label>Note (optional)<textarea name="note" rows="2" maxlength="1000"></textarea></label>
+              <button type="submit">Send feedback</button>
+              <span role="status"></span>
+            </form>
+          </details>
           <p>
             Save your <a href="#key">workspace key</a> before redeeming. This
             browser stores it locally. Anyone with the key can spend your
@@ -267,7 +277,7 @@ Verify a workbook to see its values.</pre>
         </div>
       </section>
       <details class="lower" id="connect">
-        <summary style="cursor:pointer;font-weight:700;font-size:1.15rem;">Developer MCP &amp; REST API setup (Cursor, Claude, curl)</summary>
+        <summary>Developer MCP &amp; REST API setup (Cursor, Claude, curl)</summary>
         <div>
           <p>
             Connect any MCP client to

@@ -360,6 +360,9 @@ form {
   border-radius: 8px;
   gap: 12px;
 }
+.packs strong {
+  white-space: nowrap;
+}
 .pack-meta {
   display: flex;
   flex-direction: column;
@@ -746,6 +749,14 @@ button {
   place-items: center;
 }
 #output[hidden] {
+  display: none;
+}
+#connect > summary {
+  cursor: pointer;
+  font-weight: 700;
+  font-size: 1.15rem;
+}
+details:not([open]) > :not(summary) {
   display: none;
 }
 .price-feedback {

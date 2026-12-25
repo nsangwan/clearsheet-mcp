@@ -16,6 +16,9 @@ export type OpsEventPayload =
   | {
       app: string;
       kind: "funnel";
+      ipHash?: string;
+      tool?: string;
+      client?: string;
       stage:
         | "pageview"
         | "sample_run"
@@ -250,6 +253,11 @@ export async function reportOps(
 ): Promise<void> {
   if (shouldSkipOpsFetch(request)) return;
   try {
+    const ip = request?.headers.get("CF-Connecting-IP");
+    if (event.kind === "funnel" && ip) {
+      const digest = await hash(OPS_APP + ":funnel:" + ip);
+      event = { ...event, ipHash: digest.slice(0, 16) };
+    }
     // Ops builds rule_key as route::rule. Strip legacy prefixes before either sink.
     if (event.kind === "friction") {
       const prefix = event.route + "::";
@@ -270,7 +278,12 @@ export async function reportOps(
       method: "POST",
       redirect: "manual",
       headers,
-      body: JSON.stringify(event),
+      // Ops reads the protocol-shaped fields when constructing mcpSummary.
+      body: JSON.stringify(
+        event.kind === "funnel" && event.stage === "mcp_call"
+          ? { ...event, clientInfo: { name: event.client }, toolName: event.tool }
+          : event,
+      ),
     }).catch(() => {});
 
     const sentryTask = reportSentryEvent(event, request).catch(() => {});

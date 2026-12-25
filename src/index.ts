@@ -135,6 +135,41 @@ async function bodyBytes(req: Request, limit = 512000) {
 }
 const checkoutCookie = "__Host-clearsheet_checkout";
 
+// Stateless calls cannot rely on an earlier initialize request. Only send
+// recognized product names, never arbitrary client metadata.
+const mcpClients = [
+  "claude-desktop",
+  "claude-code",
+  "claude-vscode",
+  "claude-ai",
+  "claude",
+  "chatgpt",
+  "codex-mcp-client",
+  "codex",
+  "cursor",
+  "vscode",
+  "cline",
+  "windsurf",
+  "gemini-cli",
+  "mcp-inspector",
+  "inspector",
+  "mcp-remote",
+];
+function mcpClient(request: Request, name: unknown) {
+  const headers = request.headers;
+  for (const value of [
+    name,
+    headers.get("MCP-Client-Name"),
+    headers.get("User-Agent"),
+  ]) {
+    if (typeof value !== "string") continue;
+    const parts = value.toLowerCase().split(/[^a-z0-9-]+/);
+    const match = mcpClients.find((client) => parts.includes(client));
+    if (match) return match;
+  }
+  return "unknown";
+}
+
 function isCheckoutClick({ method, headers }: Request) {
   // Referrers are optional (noreferrer links) and never prove activation.
   const ua = headers.get("User-Agent") ?? "";
@@ -143,10 +178,7 @@ function isCheckoutClick({ method, headers }: Request) {
     headers.get("Sec-Fetch-Mode") === "navigate" &&
     headers.get("Sec-Fetch-Dest") === "document" &&
     headers.get("Sec-Fetch-User") === "?1" &&
-    // Address-bar and bookmark navigations can also carry user activation.
-    ["same-origin", "same-site", "cross-site"].includes(
-      headers.get("Sec-Fetch-Site") ?? "",
-    ) &&
+    headers.get("Sec-Fetch-Site") === "same-origin" &&
     /^Mozilla\/5\.0\b/i.test(ua) &&
     !/bot|crawler|spider|preview|headless|lighthouse|slurp|facebookexternalhit|curl|wget|python|httpclient/i.test(
       ua,
@@ -198,11 +230,17 @@ const worker = {
     }
     const event = (
       stage: Extract<OpsEventPayload, { kind: "funnel" }>["stage"],
+      toolName?: string,
+      clientName?: unknown,
     ) =>
       emitOps(ctx, request, {
         app: OPS_APP,
         kind: "funnel",
         stage,
+        ...(toolName && {
+          tool: toolName,
+          client: mcpClient(request, clientName),
+        }),
         route: path,
       });
     const friction = (
@@ -468,16 +506,21 @@ const worker = {
           ? failure("Already redeemed in another workspace", 409, recoveryHint)
           : json({ ok: true, ...result });
       }
-      async function run(action: Action, input: unknown) {
+      async function run(
+        action: Action,
+        input: unknown,
+        toolName?: string,
+        clientName?: unknown,
+      ) {
         if (action === "balance") {
           const creditsRemaining = await balance();
-          if (path === "/mcp") event("mcp_call");
+          if (toolName) event("mcp_call", toolName, clientName);
           return { ok: true, creditsRemaining };
         }
         // Compare before schema parsing can normalize or discard any input.
         const sample = samples.some((spec) => isDeepStrictEqual(input, spec));
         const result = await execute(action, input, sample);
-        if (path === "/mcp") event("mcp_call");
+        if (toolName) event("mcp_call", toolName, clientName);
         event(sample ? "sample_run" : "real_run");
         if (env.OPS_EVAL_INGEST_TOKEN && !sample && !("error" in result)) {
           const data = input as

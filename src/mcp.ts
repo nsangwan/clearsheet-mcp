@@ -97,6 +97,12 @@ const definitions = [
 export type Action = (typeof definitions)[number][1];
 export const tools = definitions.map(([name, action, description, schema]) => {
   const inputSchema = z.toJSONSchema(schema, { target: "draft-7" });
+  const sheets = inputSchema.properties?.sheets;
+  if (sheets && typeof sheets === "object") {
+    const example = [{ name: "Sheet1", rows: [[1]] }];
+    sheets.description = `Non-empty array of sheet objects with a name and either rows (2D array) or cells (A1 map). Example: ${JSON.stringify(example)}`;
+    sheets.examples = [example];
+  }
   function describe(v: unknown) {
     if (!v || typeof v !== "object") return;
     const obj = v as Record<string, unknown>;
@@ -721,7 +727,12 @@ export const supported = [
 ];
 export async function rpc(
   body: unknown,
-  run: (action: Action, input: unknown) => Promise<{ ok: boolean }>,
+  run: (
+    action: Action,
+    input: unknown,
+    toolName: string,
+    clientName?: unknown,
+  ) => Promise<{ ok: boolean }>,
 ) {
   const r = z
     .object({
@@ -841,7 +852,12 @@ export async function rpc(
     }
     // Only executed tools contribute to the funnel or verifier telemetry.
     validated = true;
-    const result = await run(action, input);
+    const result = await run(
+      action,
+      input,
+      tool[0],
+      plain(params.clientInfo) ? params.clientInfo.name : undefined,
+    );
     return send({
       content: [{ type: "text", text: JSON.stringify(result) }],
       isError: !result.ok,

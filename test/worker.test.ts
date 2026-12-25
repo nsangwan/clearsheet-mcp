@@ -286,15 +286,15 @@ it("links each credit pack to its tracking context and lists agent integrations"
   const response = await exports.default.fetch(origin + "/");
   const skill = "https://clawhub.ai/nsangwan/skills/clearsheet-mcp";
   const selectors = [
-    "#workbench button#sample",
-    "#workbench button#month-end",
-    "#workbench button#broken-formula",
+    "#editor button#sample",
+    "#editor button#month-end",
+    "#editor button#broken-formula",
     'head script[defer][src="https://ops.pistacks.com/beacon.js"][data-app="clearsheet-mcp"]',
     `#connect a[href="${skill}"]`,
     `footer a[href="${skill}"]`,
     'footer a[href="https://glama.ai/mcp/connectors/io.github.nsangwan/clearsheet-mcp"]',
     'footer a[href="https://registry.modelcontextprotocol.io/v0.1/servers/io.github.nsangwan%2Fclearsheet-mcp/versions/latest"]',
-    'footer a[href="https://pistacks.com"]',
+    'footer a[href="https://hub.pistacks.com"]',
   ];
   for (const id of Object.keys(packs)) {
     selectors.push(
@@ -650,8 +650,11 @@ it("rejects unsupported MCP protocol versions", async () => {
 
 it("offers a hero sample link and a runnable anonymous compile alongside client setup", async () => {
   const html = await (await exports.default.fetch(origin + "/")).text();
+  expect(html).not.toMatch(/workbench|deterministic|non-summing|socrata|strictly unbundled|evidence graph|discrepancy sheet|co-pilot/i);
+  expect(html).toContain("Need a lower price? Tell us what's fair.");
+  expect(html).toMatch(/checkout\/CS2K[^]*?<\/a\s*>\s*<\/div>\s*<details class="price-feedback">/);
   const hero = html.split('<section class="hero">')[1].split("</section>")[0];
-  expect(hero).toContain('href="#workbench"');
+  expect(hero).toContain('href="#editor"');
   expect(hero).toContain("100 free credits without a card");
   expect(hero.replace(/\s+/g, " ")).toContain(
     "Samples and formula checks are free.",
@@ -776,6 +779,9 @@ it.each(["REST", "MCP"])(
           kind: "funnel",
           route,
           stage,
+          ...(stage === "mcp_call"
+            ? { toolName: tools[action], clientInfo: { name: "unknown" } }
+            : {}),
         })),
         ...(friction
           ? [
@@ -1625,6 +1631,7 @@ it("sends bare MCP rules even when legacy callers supply route prefixes", async 
     "arg:sheets",
     "/mcp::arg:sheets",
     "/mcp::/mcp::arg:sheets.0",
+    "/mcp::/mcp::arg:sheets",
   ]) {
     await reportOps(
       {
@@ -1643,7 +1650,7 @@ it("sends bare MCP rules even when legacy callers supply route prefixes", async 
       const { route, rule } = JSON.parse(String(init?.body));
       return route + "::" + rule;
     }),
-  ).toEqual(["/mcp::arg:sheets", "/mcp::arg:sheets", "/mcp::arg:sheets.0"]);
+  ).toEqual(["/mcp::arg:sheets", "/mcp::arg:sheets", "/mcp::arg:sheets.0", "/mcp::arg:sheets"]);
 });
 
 it("preserves single rows and records in MCP sheet aliases", async () => {
@@ -2213,6 +2220,8 @@ it("redirects probes and fabricated referrers without counting or setting cookie
     expect(await checkoutRequest(path, navigation, "HEAD")).toBeNull();
     expect(await checkoutRequest(path, {})).toBeNull();
     const probes: Record<string, string>[] = [
+      { "Sec-Fetch-Site": "cross-site" },
+      { "Sec-Fetch-Site": "same-site" },
       { "Sec-Fetch-Site": "none" },
       { "Sec-Fetch-Site": "" },
       { "Sec-Fetch-User": "" },
@@ -2264,7 +2273,7 @@ it.each(checkoutPaths)(
       "Sec-Fetch-Site": "cross-site",
       Referer: "",
     });
-    expect(spy).toHaveBeenCalledTimes(2);
+    expect(spy).toHaveBeenCalledTimes(1);
   },
 );
 
@@ -2471,4 +2480,37 @@ it("rejects empty sheets and ambiguous envelopes before charging on both transpo
   expect((await post("credits/balance", undefined, key)).creditsRemaining).toBe(
     100,
   );
+});
+
+it("attributes the called alias and hashes the visitor on every funnel event", async () => {
+  const spy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response());
+  const ip = "192.0.2.19";
+  await request("/mcp", toolCall("verify_workbook_spec", {
+    sheets: [{ name: "Private", rows: [[1]] }],
+  }), undefined, {
+    "x-ops-telemetry-test": "1",
+    "User-Agent": "Cursor/1.2",
+    "CF-Connecting-IP": ip,
+  });
+  const events = spy.mock.calls.map(([, init]) => JSON.parse(String(init?.body)));
+  expect(events.find(e => e.stage === "mcp_call")).toMatchObject({
+    clientInfo: { name: "cursor" },
+    toolName: "verify_workbook_spec",
+  });
+  expect(events).toHaveLength(3);
+  expect(events[0].ipHash).toMatch(/^[a-f0-9]{16}$/);
+  for (const event of events) expect(event.ipHash).toBe(events[0].ipHash);
+  expect(JSON.stringify(events)).not.toContain(ip);
+});
+
+it("publishes usable sheets examples for workbook and range tools", async () => {
+  const { tools } = (await request("/mcp", {
+    id: 1, jsonrpc: "2.0", method: "tools/list",
+  })).result;
+  for (const tool of tools) {
+    if (tool.name === "check_credit_balance") continue;
+    const sheets = tool.inputSchema.properties.sheets;
+    expect(sheets.examples[0]).toEqual([{ name: "Sheet1", rows: [[1]] }]);
+    expect(sheets.description).toContain(JSON.stringify(sheets.examples[0]));
+  }
 });

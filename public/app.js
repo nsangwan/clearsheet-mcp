@@ -133,17 +133,9 @@ function runSummary(result) {
   if (result.creditsRemaining != null) banner.append(cost);
   if (result.error === "OUT_OF_CREDITS") appendPacks(banner);
 }
-function priceFeedback() {
-  const details = document.createElement("details");
-  details.className = "price-feedback";
-  details.innerHTML = `<summary>Need a lower price? Tell us what's fair.</summary>
-    <form method="post" action="/api/price-feedback">
-      <label>Email<input type="email" name="email" autocomplete="email" required maxlength="254"></label>
-      <label>What would you pay?<input name="targetPrice" placeholder="e.g. $5 for 500 credits" required maxlength="120"></label>
-      <label>Note (optional)<textarea name="note" rows="2" maxlength="1000"></textarea></label>
-      <button type="submit">Send feedback</button>
-      <span role="status"></span>
-    </form>`;
+const packFeedback = $("#credits .price-feedback");
+const feedbackTemplate = packFeedback.cloneNode(true);
+function priceFeedback(details = feedbackTemplate.cloneNode(true)) {
   details.onsubmit = async (event) => {
     event.preventDefault();
     const form = event.target;
@@ -171,10 +163,8 @@ function priceFeedback() {
   };
   return details;
 }
-for (const control of document.querySelectorAll(
-  ".hero .price, #credits .packs",
-))
-  control.after(priceFeedback());
+priceFeedback(packFeedback);
+$(".hero .price").after(priceFeedback());
 
 function appendPacks(panel) {
   const links = document.createElement("div");
@@ -248,7 +238,7 @@ function previewTable(sheet, values) {
 function disableControls(disabled) {
   document
     .querySelectorAll(
-      "#workbench button,#workbench input,#paste,#spec,#switch,#workspace-form button",
+      "#editor button,#editor input,#paste,#spec,#switch,#workspace-form button",
     )
     .forEach((control) => (control.disabled = disabled));
   $("#sample").disabled = disabled || preloading;
@@ -366,7 +356,7 @@ async function run(action, autoDownload = false) {
     show("p", e.message);
     if (charged) {
       statusBar.textContent =
-        "Workbook compiled, but your browser blocked the automatic download. Check your browser download prompt to save the file.";
+        "Workbook compiled. 1 credit charged. Check your downloads before retrying.";
       return;
     }
     statusBar.textContent =

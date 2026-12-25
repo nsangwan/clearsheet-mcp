@@ -29,6 +29,8 @@ async function openApp(
     hidden: false,
     disabled: false,
     children: [],
+    cloneNode: element,
+    after: vi.fn(),
     click: vi.fn(),
     focus: vi.fn(),
     setAttribute(name, value) {
@@ -65,7 +67,7 @@ async function openApp(
     querySelectorAll: (selector) =>
       selector === "#credits .packs a"
         ? packs
-        : selector.startsWith("#workbench")
+        : selector.startsWith("#editor")
           ? ["#sample", "#spec", "#verify", "#compile"]
               .map($)
               .concat($("#status").children)

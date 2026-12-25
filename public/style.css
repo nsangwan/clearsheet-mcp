@@ -1081,3 +1081,7 @@ footer > a {
     font-size: 13px;
   }
 }
+
+details:not([open]) > :not(summary) {
+  display: none;
+}

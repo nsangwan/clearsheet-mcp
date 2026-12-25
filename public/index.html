@@ -37,16 +37,15 @@
           <h1>Ship Excel workbooks whose formulas are proven before download</h1>
           <p>
             AI agents and scripts routinely export dead hardcoded totals or hidden
-            <code>#DIV/0!</code> bombs. <a href="#workbench">Paste CSV/TSV rows</a>
+            <code>#DIV/0!</code> bombs. <a href="#editor">Paste CSV/TSV rows</a>
             or connect <a href="#connect">Cursor &amp; Claude via MCP</a> to evaluate
             every <code>=SUM()</code> and cross-sheet balance check before generating
             the <code>.xlsx</code> file.
           </p>
           <p class="price">
-            100 free credits included without a card. Formula checks and samples
-            always cost 0 credits; downloading a custom <code>.xlsx</code> costs 1
-            credit.
-            <a href="#credits">Top-up packs: $10 / 500 or $29 / 2,000 credits.</a>
+            You get 100 free credits without a card. Samples and formula checks are free.
+            Downloading a custom <code>.xlsx</code> costs 1 credit.
+            <a href="#credits">Buy credits at $10 for 500 credits or $29 for 2,000.</a>
           </p>
         </div>
 
@@ -80,7 +79,7 @@
     </div>
 
     <main>
-      <section id="workbench" aria-label="Create a workbook">
+      <section id="editor" aria-label="Create a workbook">
         <div class="desk">
           <div class="pane">
             <div class="bar">
@@ -303,6 +302,16 @@ Verify a workbook to inspect calculated cell values.</pre>
               ><strong>$29 ↗</strong></a
             >
           </div>
+          <details class="price-feedback">
+            <summary>Need a lower price? Tell us what's fair.</summary>
+            <form method="post" action="/api/price-feedback">
+              <label>Email<input type="email" name="email" autocomplete="email" required maxlength="254"></label>
+              <label>What would you pay?<input name="targetPrice" placeholder="e.g. $5 for 500 credits" required maxlength="120"></label>
+              <label>Note (optional)<textarea name="note" rows="2" maxlength="1000"></textarea></label>
+              <button type="submit">Send feedback</button>
+              <span role="status"></span>
+            </form>
+          </details>
           <p class="key-note">
             Save your <a href="#key">workspace token</a> before redeeming—this
             browser stores it locally so you can attach the same balance to

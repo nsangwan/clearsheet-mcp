@@ -17,8 +17,8 @@ export type OpsEventPayload =
       app: string;
       kind: "funnel";
       ipHash?: string;
-      toolName?: string;
-      clientInfo?: { name: string };
+      tool?: string;
+      client?: string;
       stage:
         | "pageview"
         | "sample_run"
@@ -278,7 +278,12 @@ export async function reportOps(
       method: "POST",
       redirect: "manual",
       headers,
-      body: JSON.stringify(event),
+      // Ops reads the protocol-shaped fields when constructing mcpSummary.
+      body: JSON.stringify(
+        event.kind === "funnel" && event.stage === "mcp_call"
+          ? { ...event, clientInfo: { name: event.client }, toolName: event.tool }
+          : event,
+      ),
     }).catch(() => {});
 
     const sentryTask = reportSentryEvent(event, request).catch(() => {});

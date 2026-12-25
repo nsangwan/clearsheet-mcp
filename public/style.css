@@ -1082,6 +1082,15 @@ footer > a {
   }
 }
 
+#status:has(.price-feedback) {
+  row-gap: 14px;
+}
+
+#status .price-feedback {
+  flex: 0 0 100%;
+  margin-top: 0;
+}
+
 details:not([open]) > :not(summary) {
   display: none;
 }

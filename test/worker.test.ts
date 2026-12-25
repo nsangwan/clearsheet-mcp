@@ -780,7 +780,12 @@ it.each(["REST", "MCP"])(
           route,
           stage,
           ...(stage === "mcp_call"
-            ? { toolName: tools[action], clientInfo: { name: "unknown" } }
+            ? {
+                tool: tools[action],
+                client: "unknown",
+                toolName: tools[action],
+                clientInfo: { name: "unknown" },
+              }
             : {}),
         })),
         ...(friction
@@ -2494,6 +2499,8 @@ it("attributes the called alias and hashes the visitor on every funnel event", a
   });
   const events = spy.mock.calls.map(([, init]) => JSON.parse(String(init?.body)));
   expect(events.find(e => e.stage === "mcp_call")).toMatchObject({
+    client: "cursor",
+    tool: "verify_workbook_spec",
     clientInfo: { name: "cursor" },
     toolName: "verify_workbook_spec",
   });

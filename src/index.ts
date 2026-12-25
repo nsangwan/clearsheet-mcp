@@ -238,8 +238,8 @@ const worker = {
         kind: "funnel",
         stage,
         ...(toolName && {
-          toolName,
-          clientInfo: { name: mcpClient(request, clientName) },
+          tool: toolName,
+          client: mcpClient(request, clientName),
         }),
         route: path,
       });

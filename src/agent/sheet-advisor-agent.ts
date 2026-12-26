@@ -1368,18 +1368,20 @@ export class SheetAdvisorAgent extends AIChatAgent<Env, AdvisorPresentationState
       }),
       propose_materiality_threshold: tool({
         description:
-          "Propose updating the dollar/unit absolute delta and/or percentage materiality threshold and recomputing material variances.",
+          "Propose updating the dollar/unit absolute delta and/or percentage materiality threshold and recomputing material variances. Pass minPctDelta as a decimal fraction (e.g. 0.02 for 2%).",
         inputSchema: z.object({
           minAbsDelta: z.number().min(0),
-          minPctDelta: z.number().min(0).max(10),
+          minPctDelta: z.number().min(0).max(100),
           mode: z.enum(["AND", "OR"]).optional(),
         }),
         execute: async ({ minAbsDelta, minPctDelta, mode }) => {
+          // Normalize if caller passes whole percent (e.g. 2 for 2% -> 0.02)
+          const normalizedPct = minPctDelta > 1 ? minPctDelta / 100 : minPctDelta;
           const m = mode ?? snap.summary.materiality.mode;
-          const summary = `Update materiality threshold to Abs >= ${minAbsDelta} ${m} Pct >= ${(minPctDelta * 100).toFixed(2)}%`;
+          const summary = `Update materiality threshold to Abs >= ${minAbsDelta} ${m} Pct >= ${(normalizedPct * 100).toFixed(2)}%`;
           const proposal = this.createProposal(
             "materiality_threshold",
-            { minAbsDelta, minPctDelta, mode: m },
+            { minAbsDelta, minPctDelta: normalizedPct, mode: m },
             summary,
             snap.summary.revision,
           );

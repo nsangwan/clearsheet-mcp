@@ -90,6 +90,7 @@ const llmsTxt = [
     (p) =>
       `- ${p.id}: ${p.credits} credits for $${p.priceUsd} one-time — ${p.checkoutUrl}`,
   ),
+  "- Wise B2B invoice: " + upgradeGuide.wiseB2bUrl,
   "- Redeem license keys via POST " +
     root +
     "/api/v1/credits/redeem with Authorization: Bearer <workspace-key> or at " +
@@ -156,18 +157,11 @@ const mcpClients = [
   "mcp-remote",
 ];
 function mcpClient(request: Request, name: unknown) {
-  const headers = request.headers;
-  for (const value of [
-    name,
-    headers.get("MCP-Client-Name"),
-    headers.get("User-Agent"),
-  ]) {
-    if (typeof value !== "string") continue;
-    const parts = value.toLowerCase().split(/[^a-z0-9-]+/);
-    const match = mcpClients.find((client) => parts.includes(client));
-    if (match) return match;
-  }
-  return "unknown";
+  const explicit = name ?? request.headers.get("MCP-Client-Name");
+  const product = explicit ?? request.headers.get("User-Agent")?.split(/[ /]/, 1)[0];
+  if (typeof product !== "string") return "unknown";
+  const normalized = product.toLowerCase();
+  return mcpClients.includes(normalized) ? normalized : "unknown";
 }
 
 function isCheckoutClick({ method, headers }: Request) {
@@ -507,21 +501,12 @@ const worker = {
           ? failure("Already redeemed in another workspace", 409, recoveryHint)
           : json({ ok: true, ...result });
       }
-      async function run(
-        action: Action,
-        input: unknown,
-        toolName?: string,
-        clientName?: unknown,
-      ) {
-        if (action === "balance") {
-          const creditsRemaining = await balance();
-          if (toolName) event("mcp_call", toolName, clientName);
-          return { ok: true, creditsRemaining };
-        }
+      async function run(action: Action, input: unknown) {
+        if (action === "balance")
+          return { ok: true, creditsRemaining: await balance() };
         // Compare before schema parsing can normalize or discard any input.
         const sample = samples.some((spec) => isDeepStrictEqual(input, spec));
         const result = await execute(action, input, sample);
-        if (toolName) event("mcp_call", toolName, clientName);
         event(sample ? "sample_run" : "real_run");
         if (env.OPS_EVAL_INGEST_TOKEN && !sample && !("error" in result)) {
           const data = input as

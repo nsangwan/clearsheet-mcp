@@ -761,7 +761,7 @@ it.each(["REST", "MCP"])(
         },
       );
       const expected =
-        mcp && !response.error ? ["mcp_call", ...stages] : stages;
+        mcp ? ["mcp_call", ...stages] : stages;
       expect(
         spy.mock.calls.map(([url, init]) => {
           expect(url).toBe("https://ops.pistacks.com/v1/ingest");
@@ -920,7 +920,11 @@ it("returns actionable MCP errors and keeps private fields out of friction", asy
   });
   const sheet = { name: "Private", rows: [[1]] };
   expect((await call({ sheets: [sheet, sheet] })).error.code).toBe(-32602);
-  expect(spy).not.toHaveBeenCalled();
+  expect(spy).toHaveBeenCalledTimes(3);
+  for (const [, init] of spy.mock.calls) {
+    expect(JSON.parse(String(init?.body)).stage).toBe("mcp_call");
+    expect(String(init?.body)).not.toContain("Private");
+  }
 });
 
 it.each(["spec", "workbook"])(
@@ -1321,6 +1325,7 @@ it("serves machine-readable server card, llms.txt, and /api/v1/config with live 
   expect(llms).toContain("https://clearsheet.pistacks.com/mcp");
   expect(llms).toContain(packs.CS5H.checkoutUrl);
   expect(llms).toContain(packs.CS2K.checkoutUrl);
+  expect(llms).toMatch(/CS5H.*\$10 one-time[\s\S]*CS2K.*\$29[\s\S]*Wise B2B invoice: mailto:/);
   expect(llms).toContain("/api/v1/credits/redeem");
 });
 
@@ -1353,7 +1358,11 @@ it("returns actionable refine messages without recording verifier failures", asy
   );
   expect(dualCell.error.message).toContain('Example: {"sheets":');
 
-  expect(spy).not.toHaveBeenCalled();
+  expect(spy).toHaveBeenCalledTimes(2);
+  for (const [, init] of spy.mock.calls) {
+    expect(JSON.parse(String(init?.body)).stage).toBe("mcp_call");
+    expect(String(init?.body)).not.toContain("Private");
+  }
 });
 
 it("normalizes wrappers, aliases, stringified shapes, and named maps for /mcp sheets", async () => {
@@ -1587,6 +1596,8 @@ it("returns actionable -32602 repairHint, minimalValidExample, and Polar upgrade
       CS2K: packs.CS2K.checkoutUrl,
     });
 
+    expect(r.error.data.repairHint).toContain(packs.CS5H.polarUrl);
+    expect(r.error.data.repairHint).toContain(JSON.stringify(r.error.data.minimalValidExample));
     // The returned minimalValidExample must itself be valid and runnable
     const retry = await request(
       "/mcp",
@@ -1701,7 +1712,7 @@ it("rejects ambiguous or unsafe single rows and gives a runnable sheet repair", 
   expect(invalid.error.message).toContain(packs.CS5H.checkoutUrl);
   expect(invalid.error.message).toContain(packs.CS2K.checkoutUrl);
   expect(
-    invalid.error.data.repairHint.split(" Upgrade credits")[0].length,
+    invalid.error.data.repairHint.split(" Example:")[0].length,
   ).toBeLessThan(150);
   const retry = await call(invalid.error.data.minimalValidExample);
   expect(JSON.parse(retry.result.content[0].text).ok).toBe(true);
@@ -2081,7 +2092,7 @@ it("offers both pack redirects and upgrade metadata throughout MCP", async () =>
     upgrade: { receiptLookup: expect.stringContaining("recover") },
   });
 });
-it("excludes runtime validation failures and null balance arguments from mcp_call", async () => {
+it("counts rejected calls once without a run", async () => {
   const spy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response());
   const sheet = { name: "S", rows: [[1]] };
   for (const call of [
@@ -2095,7 +2106,7 @@ it("excludes runtime validation failures and null balance arguments from mcp_cal
   }
   expect(
     spy.mock.calls.map(([, opts]) => JSON.parse(String(opts?.body)).stage),
-  ).not.toContain("mcp_call");
+  ).toEqual(["mcp_call", "mcp_call"]);
 });
 it("preserves legacy balances and only honors unclaimed historical keys on replay", async () => {
   const ledger = env.BILLING_LEDGER.getByName("history");
@@ -2137,10 +2148,10 @@ it("recognizes flat named tables and explicit single records without losing valu
   }
 });
 
-it("repairs invalid MCP sheets before telemetry or billing", async () => {
+it("repairs invalid MCP sheets without run telemetry or billing", async () => {
   const spy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response());
   const key = crypto.randomUUID();
-  for (const sheets of [
+  const invalid = [
     undefined,
     null,
     "bad",
@@ -2156,7 +2167,8 @@ it("repairs invalid MCP sheets before telemetry or billing", async () => {
     [{ Sales: { name: "Other", rows: [[1]] } }],
     ['{"Sales":{"constructor":[1]}}'],
     Array(33).fill({ Sales: [1] }),
-  ]) {
+  ];
+  for (const sheets of invalid) {
     const r = await request(
       "/mcp",
       toolCall("compile_verified_xlsx", { sheets }),
@@ -2175,7 +2187,11 @@ it("repairs invalid MCP sheets before telemetry or billing", async () => {
     });
     expect(r.error.data.minimalValidExample.sheets).toHaveLength(1);
   }
-  expect(spy).not.toHaveBeenCalled();
+  expect(spy).toHaveBeenCalledTimes(invalid.length);
+  for (const [, init] of spy.mock.calls) {
+    expect(JSON.parse(String(init?.body)).stage).toBe("mcp_call");
+    expect(String(init?.body)).not.toContain("Private");
+  }
   expect((await post("credits/balance", undefined, key)).creditsRemaining).toBe(
     100,
   );
@@ -2389,11 +2405,11 @@ it("keeps worksheet values and references through MCP argument envelopes", async
   expect(JSON.parse(chart.result.content[0].text).svg).toContain("Amount");
 });
 
-it("rejects malformed MCP envelopes before any ops fetch or charge", async () => {
+it("rejects malformed workbook arguments without recording runs or charging", async () => {
   const spy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response());
   const key = crypto.randomUUID();
   const sheet = { name: "S", rows: [[42]] };
-  for (const args of [
+  const invalid = [
     undefined,
     null,
     { arguments: null },
@@ -2413,7 +2429,8 @@ it("rejects malformed MCP envelopes before any ops fetch or charge", async () =>
     { sheets: [{ arguments: [[42]] }] },
     { arguments: '{"tabs":[{"__proto__":7}]}' },
     { arguments: { data: '{"constructor":4}' } },
-  ]) {
+  ];
+  for (const args of invalid) {
     const r = await request(
       "/mcp",
       toolCall("compile_verified_xlsx", args),
@@ -2429,7 +2446,11 @@ it("rejects malformed MCP envelopes before any ops fetch or charge", async () =>
       CS2K: packs.CS2K.checkoutUrl,
     });
   }
-  expect(spy).not.toHaveBeenCalled();
+  expect(spy).toHaveBeenCalledTimes(invalid.length);
+  for (const [, init] of spy.mock.calls) {
+    expect(JSON.parse(String(init?.body)).stage).toBe("mcp_call");
+    expect(String(init?.body)).not.toContain("Private");
+  }
   expect((await post("credits/balance", undefined, key)).creditsRemaining).toBe(
     100,
   );
@@ -2527,7 +2548,7 @@ it("publishes usable sheets examples for workbook and range tools", async () => 
 
 it("labels MCP discovery without counting workbook runs", async () => {
   const spy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response());
-  for (const method of ["initialize", "ping", "tools/list"]) {
+  for (const method of ["initialize", "ping", "tools/list", "resources/list", "prompts/list"]) {
     const { result } = await request(
       "/mcp",
       {
@@ -2550,6 +2571,8 @@ it("labels MCP discovery without counting workbook runs", async () => {
     ["mcp_call", "initialize", "cursor"],
     ["mcp_call", "ping", "unknown"],
     ["mcp_call", "tools/list", "unknown"],
+    ["mcp_call", "resources/list", "unknown"],
+    ["mcp_call", "prompts/list", "unknown"],
   ]);
 });
 
@@ -2559,4 +2582,74 @@ it("puts the one-time pack first in REST repair guidance", async () => {
     expect(response.repairHint).toMatch(/\$10 one-time.*checkout\/CS5H.*\$29.*checkout\/CS2K/);
     expect(response.upgrade.defaultPack).toBe("CS5H");
   }
+});
+
+it("accepts bare named sheet maps only with clear worksheet data", async () => {
+  const input = { Sales: [[2]], Costs: { cells: { A1: "=Sales!A1*3" } } };
+  for (const args of [input, JSON.stringify(input), { workbook: input }]) {
+    const r = await request("/mcp", toolCall("verify_workbook_spec", args));
+    expect(JSON.parse(r.result.content[0].text).values["Costs!A1"]).toBe(6);
+  }
+  for (const args of [{ Sales: [1] }, { ...input, extra: true }, { Sales: { name: "Other", rows: [[1]] } }]) {
+    const r = await request("/mcp", toolCall("compile_verified_xlsx", args));
+    expect(r.error.code).toBe(-32602);
+  }
+});
+
+it("attributes only known tools and exact clients, never arbitrary headers", async () => {
+  const spy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response());
+  for (const [name, client] of [
+    ["check_credit_balance", "codex-mcp-client"],
+    ["Private", "cursor@Private.example"],
+  ]) {
+    const call = toolCall(name, {});
+    await request("/mcp", {
+      ...call, params: { ...call.params, clientInfo: { name: client } },
+    }, undefined, { "x-ops-telemetry-test": "1", "User-Agent": "Cursor/1 Private" });
+  }
+  expect(JSON.stringify(spy.mock.calls)).not.toContain("Private");
+  expect(spy.mock.calls.map(([, init]) => JSON.parse(String(init?.body)))).toMatchObject([
+    { toolName: "check_credit_balance", clientInfo: { name: "codex-mcp-client" } },
+    { toolName: "unknown", clientInfo: { name: "unknown" } },
+  ]);
+});
+
+it("keeps parse failures and notifications out of Ops", async () => {
+  const spy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response());
+  for (const body of ["{", ...["tools/list", "tools/call", "notifications/initialized"].map(
+    method => JSON.stringify({ jsonrpc: "2.0", method, params: { name: "check_credit_balance" } }),
+  )]) {
+    const ctx = createExecutionContext();
+    const response = await worker.fetch(new Request(origin + "/mcp", {
+      method: "POST", body,
+      headers: { "content-type": "application/json", "x-ops-telemetry-test": "1" },
+    }), env, ctx);
+    await waitOnExecutionContext(ctx);
+    expect(response.status).toBe(body === "{" ? 400 : 202);
+  }
+  expect(spy).not.toHaveBeenCalled();
+});
+
+it("never charges for inferred worksheets containing only metadata", async () => {
+  const key = crypto.randomUUID();
+  for (const options of [{ columns: ["Revenue"] }, { headers: ["Qty"], rows: [] }]) {
+    const args = { options };
+    expect((await post("compile", args, key)).status).toBe(400);
+    const r = await request("/mcp", toolCall("compile_verified_xlsx", args), key);
+    expect(r.error.code).toBe(-32602);
+  }
+  expect((await post("credits/balance", undefined, key)).creditsRemaining).toBe(100);
+});
+
+it("attributes rejected positional calls without reading arbitrary values", async () => {
+  const spy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response());
+  const r = await request("/mcp", {
+    jsonrpc: "2.0", id: 0, method: "tools/call", params: ["Private"],
+  }, undefined, { "x-ops-telemetry-test": "1" });
+  expect(r.error.code).toBe(-32602);
+  expect(spy).toHaveBeenCalledTimes(1);
+  expect(JSON.parse(String(spy.mock.calls[0][1]?.body))).toMatchObject({
+    stage: "mcp_call", toolName: "unknown", clientInfo: { name: "unknown" },
+  });
+  expect(JSON.stringify(spy.mock.calls)).not.toContain("Private");
 });

@@ -270,9 +270,8 @@ export async function reportOps(
     };
     const ua = request?.headers.get("user-agent");
     const internal = request?.headers.get("X-PiStack-Internal");
-    if (internal !== null && internal !== undefined)
-      headers["X-PiStack-Internal"] = internal;
-    if (ua) headers["User-Agent"] = ua;
+    if (internal === "1") headers["X-PiStack-Internal"] = "1";
+    if (ua && event.route !== "/mcp") headers["User-Agent"] = ua;
     // Referrers can contain private workspace identifiers. Omit them entirely.
     const opsTask = fetch(OPS_INGEST_URL, {
       method: "POST",

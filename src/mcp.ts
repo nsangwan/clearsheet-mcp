@@ -35,6 +35,9 @@ const chartExample = JSON.stringify(minimalChartExample);
 const upgradeSummary =
   " Upgrade credits (100 free included): $10 one-time (500 credits, CS5H) " +
   packs.CS5H.checkoutUrl +
+  " (Polar: " +
+  packs.CS5H.polarUrl +
+  ")" +
   " | $29 (2,000 credits, CS2K) " +
   packs.CS2K.checkoutUrl;
 export const upgradeInfo = {
@@ -114,7 +117,7 @@ export const tools = definitions.map(([name, action, description, schema]) => {
   describe(inputSchema);
   return {
     name,
-    description: description + upgradeSummary,
+    description: description + upgradeLinks,
     inputSchema,
     annotations: {
       readOnlyHint: action !== "compile",
@@ -573,6 +576,18 @@ function isNamedSheetValue(value: unknown, allowFlat = true): boolean {
   );
 }
 
+function hasWorksheetData(value: unknown): boolean {
+  if (isCellMap(value)) return true;
+  if (plain(value) && isCellMap(value.cells)) return true;
+  const rows = plain(value) ? value.rows : value;
+  return (
+    Array.isArray(rows) &&
+    rows.length > 0 &&
+    rows.every(Array.isArray) &&
+    rows.some((row) => row.length > 0)
+  );
+}
+
 function unwrapNestedWorkbook(
   book: Record<string, unknown>,
   action: Action,
@@ -671,6 +686,24 @@ export function normalizeWorkbookInput(
       book = { ...wb, sheets: [singleSheet] };
     }
   }
+  // A bare named map needs stronger evidence than an explicit sheets map.
+  // Never turn a stray option, wrapper or flat list into a paid compilation.
+  if (action !== "chart" && !Object.hasOwn(book, "sheets")) {
+    const entries = Object.entries(book);
+    if (
+      entries.length > 0 &&
+      entries.length <= 32 &&
+      entries.every(
+        ([key, value]) =>
+          isTableName(key) &&
+          key !== "chart" &&
+          !cellKeys.has(key) &&
+          !cellAddrRe.test(key) &&
+          hasWorksheetData(value),
+      )
+    )
+      book = { sheets: book };
+  }
   let rawSheets: unknown = book.sheets;
   if (typeof rawSheets === "string") {
     const parsedSheets = tryParseJson(rawSheets);
@@ -728,20 +761,17 @@ export const supported = [
 ];
 export async function rpc(
   body: unknown,
-  run: (
-    action: Action,
-    input: unknown,
-    toolName: string,
-    clientName?: unknown,
-  ) => Promise<{ ok: boolean }>,
-  discover: (method: string, client: unknown) => void,
+  run: (action: Action, input: unknown) => Promise<{ ok: boolean }>,
+  attribute: (method: string, client: unknown) => void,
 ) {
   const r = z
     .object({
       jsonrpc: z.literal("2.0"),
       id: z.union([z.number(), z.string()]).optional(),
       method: z.string(),
-      params: z.record(z.string(), z.unknown()).optional(),
+      params: z
+        .union([z.record(z.string(), z.unknown()), z.array(z.unknown())])
+        .optional(),
     })
     .safeParse(body);
   const base = { jsonrpc: "2.0", id: r.data?.id ?? null };
@@ -777,9 +807,24 @@ export async function rpc(
   if (!r.success) return error(-32600, "Invalid request");
   const { id, method, params = {} } = r.data;
   if (id === undefined) return new Response(null, { status: 202 });
-  const client = plain(params.clientInfo) ? params.clientInfo.name : undefined;
-  if (method === "initialize" || method === "ping" || method === "tools/list")
-    discover(method, client);
+  const client =
+    !Array.isArray(params) && plain(params.clientInfo)
+      ? params.clientInfo.name
+      : undefined;
+  if (
+    method === "initialize" ||
+    method === "ping" ||
+    method === "tools/list" ||
+    method === "resources/list" ||
+    method === "prompts/list"
+  )
+    attribute(method, client);
+  if (Array.isArray(params)) {
+    if (method === "tools/call") attribute("unknown", client);
+    return error(-32602, "Pass named parameters as a JSON object.");
+  }
+  if (method === "resources/list") return send({ resources: [] });
+  if (method === "prompts/list") return send({ prompts: [] });
   if (method === "initialize") {
     return send({
       protocolVersion:
@@ -796,6 +841,7 @@ export async function rpc(
   if (method === "tools/list") return send({ tools });
   if (method !== "tools/call") return error(-32601, "Method not found");
   const tool = definitions.find((t) => t[0] === params.name);
+  attribute(tool?.[0] ?? "unknown", client);
   if (!tool) return error(-32602, "Unknown tool");
   const action = tool[1];
   const buildErrorDetails = (issuePath?: PropertyKey[]) => {
@@ -811,7 +857,7 @@ export async function rpc(
       return {
         hint: " Example: " + workbookExample + upgradeSummary,
         data: {
-          repairHint,
+          repairHint: repairHint + " Example: " + workbookExample,
           _meta: { upgrade: upgradeInfo },
           minimalValidExample: minimalWorkbookExample,
           upgrade: upgradeInfo,
@@ -830,7 +876,7 @@ export async function rpc(
         hint:
           " Example: " + chartExample + (sheetsInvalid ? upgradeSummary : ""),
         data: {
-          repairHint,
+          repairHint: repairHint + " Example: " + chartExample,
           _meta: { upgrade: upgradeInfo },
           minimalValidExample: minimalChartExample,
           upgrade: upgradeInfo,
@@ -856,7 +902,7 @@ export async function rpc(
       );
     }
     validated = true;
-    const result = await run(action, input, tool[0], client);
+    const result = await run(action, input);
     return send({
       content: [{ type: "text", text: JSON.stringify(result) }],
       isError: !result.ok,

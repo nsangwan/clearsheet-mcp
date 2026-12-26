@@ -220,7 +220,8 @@ const worker = {
         return json({ ok: false }, e instanceof TooLarge ? 413 : 400);
       }
     }
-    const checkout = /^\/(api\/)?checkout\/(cs5h|cs2k)\/?$/i.exec(path);
+    const checkout =
+      /^\/(api\/)?checkout\/(cs5h|cs2k|10|29|pack10|polar)\/?$/i.exec(path);
     if (method === "HEAD" && !checkout) {
       const get = await worker.fetch(
         new Request(request, { method: "GET" }),
@@ -291,7 +292,8 @@ const worker = {
             status: 405,
             headers: { Allow: "GET, HEAD" },
           });
-        const id = checkout[2].toUpperCase() as keyof typeof packs;
+        const alias = checkout[2].toLowerCase();
+        const id = alias === "cs2k" || alias === "29" ? "CS2K" : "CS5H";
         const pack = packs[id];
         if (
           /^https:\/\/buy\.polar\.sh\/polar_cl_[a-zA-Z0-9]+$/.test(
@@ -299,7 +301,7 @@ const worker = {
           )
         ) {
           const headers = new Headers({
-            Location: pack.polarUrl,
+            Location: pack.polarUrl + "?reference_id=" + crypto.randomUUID(),
             "Cache-Control": "no-store",
             "Referrer-Policy": "no-referrer",
           });
@@ -417,7 +419,14 @@ const worker = {
           }))
         )
           return failure("Invalid signature", 401);
-        await fulfill(new TextDecoder().decode(rawBody), ledger);
+        await fulfill(
+          new TextDecoder().decode(rawBody),
+          ledger,
+          url.origin === root &&
+            request.headers.get("X-PiStack-Internal") !== "1" &&
+            !request.headers.has("x-ops-telemetry-test") &&
+            !request.headers.has("x-vitest"),
+        );
         return json({ ok: true });
       }
       const origin = request.headers.get("Origin");

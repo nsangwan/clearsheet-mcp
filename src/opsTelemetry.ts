@@ -317,20 +317,27 @@ export function emitOps(
 }
 
 // Paid events come from the ledger. Never forward webhook UA or internal headers.
-export async function sendCheckoutPaid(order: string): Promise<boolean> {
+export async function sendCheckoutPaid(
+  order: string,
+  totalAmountCents: number,
+): Promise<boolean> {
   try {
+    const digest = await hash(order);
     const response = await fetch("https://ops.pistacks.com/v1/event", {
       method: "POST",
       redirect: "manual",
       signal: AbortSignal.timeout(5000),
       headers: {
         "Content-Type": "application/json",
-        "Idempotency-Key": await hash(order),
+        "Idempotency-Key": digest,
       },
       body: JSON.stringify({
         app: OPS_APP,
         kind: "funnel",
         stage: "checkout_paid",
+        order_id: digest,
+        totalAmountCents,
+        paid: true,
         route: "/api/webhooks/polar",
         isBot: false,
       }),

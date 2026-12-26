@@ -23,6 +23,14 @@ export class BillingLedgerDO extends DurableObject<Env> {
       CREATE INDEX IF NOT EXISTS by_due ON pending_paid(due);
       CREATE TABLE IF NOT EXISTS licenses(id TEXT PRIMARY KEY, purchase TEXT NOT NULL);
     `);
+    if (
+      !this.sql
+        .exec("PRAGMA table_info(pending_paid)")
+        .toArray()
+        .some((column) => column.name === "total_cents")
+    ) {
+      this.sql.exec("ALTER TABLE pending_paid ADD COLUMN total_cents INTEGER");
+    }
   }
   balance(id: string) {
     return this.sql
@@ -56,7 +64,12 @@ export class BillingLedgerDO extends DurableObject<Env> {
       return this.balance(id);
     });
   }
-  paid(order: string, pack: Pack, receipt: string | null) {
+  paid(
+    order: string,
+    pack: Pack,
+    receipt: string | null,
+    totalCents: number | null = null,
+  ) {
     return this.ctx.storage.transaction(async (txn) => {
       // Historical telemetry-only orders may already have been redeemed into accounts.
       const historical =
@@ -82,7 +95,13 @@ export class BillingLedgerDO extends DurableObject<Env> {
           );
         return false;
       }
-      this.sql.exec("INSERT INTO pending_paid VALUES(?,?)", order, Date.now());
+      if (totalCents === null) return true;
+      this.sql.exec(
+        "INSERT INTO pending_paid(id,due,total_cents) VALUES(?,?,?)",
+        order,
+        Date.now(),
+        totalCents,
+      );
       const alarm = await txn.getAlarm();
       const soon = Date.now() + 5000;
       if (alarm === null || alarm > soon) await txn.setAlarm(soon);
@@ -93,14 +112,20 @@ export class BillingLedgerDO extends DurableObject<Env> {
     // Only alarms drain the queue. Arm recovery before yielding to the network.
     await this.ctx.storage.setAlarm(Date.now() + 60000);
     const batch = this.sql
-      .exec<{ id: string }>(
-        "SELECT id FROM pending_paid WHERE due<=? ORDER BY due LIMIT 5",
+      .exec<{ id: string; total_cents: number | null }>(
+        "SELECT id,total_cents FROM pending_paid WHERE due<=? ORDER BY due LIMIT 5",
         Date.now(),
       )
       .toArray();
     await Promise.all(
-      batch.map(async ({ id }) => {
-        if (await sendCheckoutPaid(id))
+      batch.map(async ({ id, total_cents }) => {
+        // Legacy alarms have no signed total. Never infer it from pack prices.
+        if (
+          total_cents === null ||
+          !Number.isSafeInteger(total_cents) ||
+          total_cents <= 0 ||
+          (await sendCheckoutPaid(id, total_cents))
+        )
           this.sql.exec("DELETE FROM pending_paid WHERE id=?", id);
         else
           this.sql.exec(

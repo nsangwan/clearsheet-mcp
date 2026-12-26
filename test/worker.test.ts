@@ -566,7 +566,13 @@ it("returns 402 without artifacts at exhaustion and allows free verification", a
     expect(r.repairHint).toContain(link);
     expect(mcpBody.repairHint).toContain(link);
   }
-  expect(mcpBody.upgrade.receiptLookup).toContain("/credits/recover");
+  expect(mcpBody.upgrade).toMatchObject({
+    defaultPack: "CS5H",
+    wiseB2bUrl: expect.stringContaining("Wise"),
+    receiptLookup: "https://clearsheet.pistacks.com/api/v1/credits/recover",
+  });
+  expect(r.upgrade).toEqual(mcpBody.upgrade);
+  expect(mcp.result._meta.upgrade).toEqual(r.upgrade);
   expect(mcpBody.message).toContain("/api/v1/credits/redeem");
   expect(
     spy.mock.calls.map(([, init]) => {
@@ -1739,10 +1745,11 @@ async function rawHook(
   body?: string,
   headers?: Record<string, string>,
   secret = "test-only",
+  host = "https://clearsheet.pistacks.com",
 ) {
   const ctx = createExecutionContext();
   const response = await worker.fetch(
-    new Request(origin + "/api/webhooks/polar", { method, body, headers }),
+    new Request(host + "/api/webhooks/polar", { method, body, headers }),
     Object.assign(Object.create(env), { POLAR_WEBHOOK_SECRET: secret }),
     ctx,
   );
@@ -1841,7 +1848,13 @@ it("queues one paid event per order without optional metadata or billing_reason"
   expect(await runDurableObjectAlarm(ledger)).toBe(false);
   const body = JSON.stringify({
     type: "order.paid",
-    data: { id, product: { id: packs.CS2K.product } },
+    data: {
+      id,
+      paid: true,
+      total_amount: 2900,
+      net_amount: 2700,
+      product: { id: packs.CS2K.product },
+    },
   });
   await Promise.all(
     Array.from({ length: 5 }, async () => {
@@ -1849,8 +1862,6 @@ it("queues one paid event per order without optional metadata or billing_reason"
         await rawHook("POST", body, {
           ...(await signedHeaders(body)),
           "User-Agent": "PolarBot",
-          "X-PiStack-Internal": "1",
-          "x-vitest": "1",
         }),
       ).toBe(200);
     }),
@@ -1868,11 +1879,89 @@ it("queues one paid event per order without optional metadata or billing_reason"
     app: "clearsheet-mcp",
     kind: "funnel",
     stage: "checkout_paid",
+    paid: true,
+    order_id: await hash(id),
+    totalAmountCents: 2900,
     route: "/api/webhooks/polar",
     isBot: false,
   });
   await hook("order.paid", { id, product_id: packs.CS2K.product });
   expect(await runDurableObjectAlarm(ledger)).toBe(false);
+});
+it("suppresses unqualified paid events while preserving free pack fulfillment", async () => {
+  const spy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response());
+  const ledger = env.BILLING_LEDGER.getByName("global-v1");
+  const free = {
+    ...order(),
+    paid: true,
+    total_amount: 0,
+    discount_amount: 1000,
+    subtotal_amount: 1000,
+  };
+  await hook("order.paid", free);
+  expect(await recover(free.id, crypto.randomUUID())).toMatchObject({
+    creditsAdded: 500,
+  });
+  for (const fields of [
+    { paid: undefined },
+    { paid: "true" },
+    { paid: false },
+    { id: " " },
+    { id: "invalid" },
+    { total_amount: undefined, net_amount: 1000 },
+    { total_amount: 0, net_amount: 1000 },
+    { total_amount: -1 },
+    { total_amount: "1000" },
+    { total_amount: 1.5 },
+    { total_amount: Number.MAX_SAFE_INTEGER + 1 },
+    { subtotal_amount: 1000, discount_amount: 1000 },
+    { test: true },
+    { is_sandbox: true },
+    { livemode: false },
+    { metadata: { internal: "1" } },
+    { metadata: { source: "synthetic-run" } },
+    { metadata: { environment: "preview" } },
+  ]) {
+    await hook("order.paid", {
+      ...order(),
+      paid: true,
+      total_amount: 1000,
+      ...fields,
+    });
+  }
+  for (const preview of [true, false]) {
+    const body = JSON.stringify({
+      type: "order.paid",
+      data: { ...order(), paid: true, total_amount: 1000 },
+    });
+    const headers: Record<string, string> = await signedHeaders(body);
+    if (!preview) headers["X-PiStack-Internal"] = "1";
+    expect(
+      await rawHook(
+        "POST",
+        body,
+        headers,
+        "test-only",
+        preview ? origin : undefined,
+      ),
+    ).toBe(200);
+  }
+  expect(await runDurableObjectAlarm(ledger)).toBe(false);
+  expect(spy).not.toHaveBeenCalled();
+});
+it("discards legacy paid alarms without a signed total", async () => {
+  const spy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response());
+  const ledger = env.BILLING_LEDGER.getByName("global-v1");
+  await runInDurableObject(ledger, async (_, state) => {
+    state.storage.sql.exec(
+      "INSERT INTO pending_paid(id,due) VALUES(?,0)",
+      crypto.randomUUID(),
+    );
+    await state.storage.setAlarm(Date.now() + 60000);
+  });
+  expect(await runDurableObjectAlarm(ledger)).toBe(true);
+  expect(await runDurableObjectAlarm(ledger)).toBe(false);
+  expect(spy).not.toHaveBeenCalled();
 });
 it("retries failed Ops delivery independently of redeemed credits", async () => {
   const spy = vi
@@ -1881,7 +1970,7 @@ it("retries failed Ops delivery independently of redeemed credits", async () => 
     .mockRejectedValueOnce(new Error("offline"))
     .mockResolvedValue(new Response(null, { status: 202 }));
   const ledger = env.BILLING_LEDGER.getByName("global-v1");
-  const purchase = order(),
+  const purchase = { ...order(), paid: true, total_amount: 1000 },
     key = crypto.randomUUID();
   await hook("order.paid", purchase);
   for (let i = 0; i < 2; i++) {
@@ -1945,7 +2034,7 @@ it("does not reveal order existence, owner or product through receipt failures",
 it("fills a missing receipt only once on a matching replay without requeueing payment", async () => {
   const spy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response());
   const ledger = env.BILLING_LEDGER.getByName("global-v1");
-  const p = order(),
+  const p = { ...order(), paid: true, total_amount: 1000 },
     key = crypto.randomUUID();
   const missing = await recover(p.id, key);
   await hook("order.paid", { ...p, customer: null });
@@ -2063,16 +2152,33 @@ it.each(["order.refunded", "benefit_grant.revoked"])(
   },
 );
 it("offers both pack redirects and upgrade metadata throughout MCP", async () => {
-  for (const [name, pack] of Object.entries(packs)) {
+  const seen = new Set<string>();
+  for (const alias of ["CS5H", "CS2K", "10", "29", "pack10", "polar"]) {
+    const name = ["CS2K", "29"].includes(alias) ? "CS2K" : "CS5H";
+    const pack = packs[name];
+    expect(pack.checkoutUrl).toBe(
+      "https://clearsheet.pistacks.com/checkout/" + name,
+    );
     for (const prefix of ["/checkout/", "/api/checkout/"]) {
-      const r = await worker.fetch(
-        new Request(origin + prefix + name + "?email=private"),
-        env,
-        createExecutionContext(),
-      );
-      expect(r.status).toBe(307);
-      expect(r.headers.get("Location")).toBe(pack.polarUrl);
-      expect(pack.checkoutUrl).toBe("https://clearsheet.pistacks.com/checkout/" + name);
+      for (const method of ["GET", "GET", "HEAD"]) {
+        const r = await worker.fetch(
+          new Request(
+            origin + prefix + alias + "?email=private&reference_id=fixed",
+            { method },
+          ),
+          env,
+          createExecutionContext(),
+        );
+        expect(r.status).toBe(307);
+        const location = new URL(r.headers.get("Location")!);
+        const ref = location.searchParams.get("reference_id")!;
+        expect(ref).toMatch(
+          /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/,
+        );
+        expect(seen.has(ref)).toBe(false);
+        seen.add(ref);
+        expect(location.href).toBe(pack.polarUrl + "?reference_id=" + ref);
+      }
     }
   }
   for (const method of ["initialize", "tools/list", "tools/call"]) {

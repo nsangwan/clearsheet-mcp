@@ -2608,6 +2608,7 @@ it("attributes only known tools and exact clients, never arbitrary headers", asy
     }, undefined, { "x-ops-telemetry-test": "1", "User-Agent": "Cursor/1 Private" });
   }
   expect(JSON.stringify(spy.mock.calls)).not.toContain("Private");
+  expect(new Headers(spy.mock.calls[0][1]?.headers).get("User-Agent")).toBe("codex-mcp-client");
   expect(spy.mock.calls.map(([, init]) => JSON.parse(String(init?.body)))).toMatchObject([
     { toolName: "check_credit_balance", clientInfo: { name: "codex-mcp-client" } },
     { toolName: "unknown", clientInfo: { name: "unknown" } },

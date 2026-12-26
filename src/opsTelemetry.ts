@@ -271,7 +271,16 @@ export async function reportOps(
     const ua = request?.headers.get("user-agent");
     const internal = request?.headers.get("X-PiStack-Internal");
     if (internal === "1") headers["X-PiStack-Internal"] = "1";
-    if (ua && event.route !== "/mcp") headers["User-Agent"] = ua;
+    // Ops classifies an absent User-Agent as bot traffic. Use only the
+    // recognized MCP product, never the caller's full header or version.
+    if (event.route === "/mcp") {
+      if (event.kind === "funnel" && event.client && event.client !== "unknown")
+        headers["User-Agent"] = event.client;
+      else if (ua)
+        headers["User-Agent"] = /bot|crawler|spider|curl|wget|headless/i.test(ua)
+          ? "bot"
+          : "mcp-client";
+    } else if (ua) headers["User-Agent"] = ua;
     // Referrers can contain private workspace identifiers. Omit them entirely.
     const opsTask = fetch(OPS_INGEST_URL, {
       method: "POST",

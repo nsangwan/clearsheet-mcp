@@ -207,10 +207,18 @@ function renderVariancesTable(variances) {
   return wrap;
 }
 
-function renderStructuralList(changes) {
+function renderStructuralList(changes, mode) {
   const wrap = el("div", "audit-table-wrap");
   if (!changes.length) {
-    wrap.append(el("p", "audit-empty", "No structural workbook changes detected."));
+    wrap.append(
+      el(
+        "p",
+        "audit-empty",
+        mode === "single"
+          ? "Single-workbook formula audit only — upload a second workbook to compare structural changes."
+          : "No structural workbook changes detected.",
+      ),
+    );
     return wrap;
   }
   const ul = el("ul", "audit-struct-list");
@@ -303,7 +311,7 @@ function renderWorkspace(snapshot) {
   const variancesHost = $("#audit-tab-variances");
   variancesHost.replaceChildren(renderVariancesTable(snapshot.variances));
   const structHost = $("#audit-tab-structural");
-  structHost.replaceChildren(renderStructuralList(snapshot.structuralChanges));
+  structHost.replaceChildren(renderStructuralList(snapshot.structuralChanges, s.mode));
   const logHost = $("#audit-tab-log");
   logHost.replaceChildren(renderSignOffLog(snapshot.decisions));
 }

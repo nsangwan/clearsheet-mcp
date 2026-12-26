@@ -69,8 +69,17 @@ export function buildAuditReportXlsx(input: AuditExportBundleInput): Uint8Array 
     ],
   ];
 
+  const staleCells = new Set(
+    findings
+      .filter((f) => f.category === "stale_cache" && f.cell)
+      .map((f) => `${f.sheet}!${f.cell}`.toUpperCase()),
+  );
   const materialOrFlagged = variances.filter(
-    (v) => v.isMaterial || v.isFormulaToHardcode,
+    (v) =>
+      v.isMaterial ||
+      v.isFormulaToHardcode ||
+      v.formulaEquivalence === "changed_expression" ||
+      v.formulaEquivalence === "changed_dependency_set",
   );
   const varList = materialOrFlagged.length > 0 ? materialOrFlagged : variances;
 
@@ -88,6 +97,13 @@ export function buildAuditReportXlsx(input: AuditExportBundleInput): Uint8Array 
           { format: v.pctDelta === null ? undefined : "percent" },
         )
       : lit(v.pctDisplay);
+    const isStale = staleCells.has(`${v.v2Sheet}!${v.v2Cell}`.toUpperCase());
+    const noteText = [
+      v.note ?? "",
+      isStale ? "WARNING: Stale cached value — verify evaluated result in Formula Audit" : "",
+    ]
+      .filter(Boolean)
+      .join(" | ");
 
     varRows.push([
       lit(v.v2Sheet),
@@ -97,11 +113,20 @@ export function buildAuditReportXlsx(input: AuditExportBundleInput): Uint8Array 
       lit(v.v2Value, typeof v.v2Value === "number" ? { format: "number" } : undefined),
       deltaCell,
       pctCell,
-      lit(v.isMaterial ? "Material" : "Immaterial"),
+      lit(
+        v.isMaterial
+          ? "Material"
+          : v.isFormulaToHardcode
+            ? "Formula->Hardcode"
+            : v.formulaEquivalence === "changed_expression" ||
+                v.formulaEquivalence === "changed_dependency_set"
+              ? "Formula Change"
+              : "Immaterial",
+      ),
       lit(v.alignmentConfidence),
       lit(v.v1Formula ?? ""),
       lit(v.v2Formula ?? ""),
-      lit(v.note ?? ""),
+      lit(noteText),
     ]);
   });
 
@@ -616,12 +641,22 @@ export function buildRedlineMarkdown(input: AuditExportBundleInput): string {
     lines.push("");
   }
 
+  const hasOpenAmbiguousFinding = findings.some(
+    (f) =>
+      f.category === "ambiguous_alignment" &&
+      f.disposition !== "approved_intentional",
+  );
   lines.push("## 5. Sign-Off Checklist & Reproducibility Manifest", "");
+  if (summary.mode === "single") {
+    lines.push(
+      "- *Scope Note:* Single-workbook formula & structural integrity audit only — no second workbook comparison or external general-ledger tie-out was performed.",
+    );
+  }
   lines.push(
     `- [${summary.counts.openBlockers === 0 ? "x" : " "}] All formula errors and formula-to-hardcode regressions resolved or documented`,
   );
   lines.push(
-    `- [${summary.counts.ambiguousVariances === 0 ? "x" : " "}] All duplicate-label row alignments verified`,
+    `- [${summary.counts.ambiguousVariances === 0 && !hasOpenAmbiguousFinding ? "x" : " "}] All duplicate-label row alignments verified`,
   );
   lines.push(
     `- [${summary.reviewerSignOff.status === "ready" ? "x" : " "}] Final reviewer sign-off recorded (${decisions.length} logged decisions)`,
@@ -669,22 +704,30 @@ export function buildSignOffDossierHtml(input: AuditExportBundleInput): string {
           )
           .join("\n");
 
+  const staleHtmlCells = new Set(
+    findings
+      .filter((f) => f.category === "stale_cache" && f.cell)
+      .map((f) => `${f.sheet}!${f.cell}`.toUpperCase()),
+  );
   const varianceRowsHtml =
     matVars.length === 0
-      ? `<tr><td colspan="7">No material numeric variances detected under current threshold.</td></tr>`
+      ? `<tr><td colspan="7">${summary.mode === "single" ? "Single-workbook audit only — upload a second workbook to compare variances." : "No material numeric variances detected under current threshold."}</td></tr>`
       : matVars
           .slice(0, 100)
-          .map(
-            (v) => `<tr>
+          .map((v) => {
+            const isStale = staleHtmlCells.has(
+              `${v.v2Sheet}!${v.v2Cell}`.toUpperCase(),
+            );
+            return `<tr>
   <td><code>${escapeHtml(`${v.v2Sheet}!${v.v2Cell}`)}</code></td>
-  <td>${escapeHtml(`${v.rowLabel} · ${v.colLabel}`)}</td>
+  <td>${escapeHtml(`${v.rowLabel} · ${v.colLabel}`)}${isStale ? ` <span class="sev sev-high">STALE CACHE</span>` : ""}</td>
   <td class="num">${escapeHtml(v.v1Value ?? "—")}</td>
   <td class="num">${escapeHtml(v.v2Value ?? "—")}</td>
   <td class="num">${escapeHtml(v.signedDelta ?? "—")}</td>
   <td class="num">${escapeHtml(v.pctDisplay)}</td>
   <td>${escapeHtml(v.alignmentConfidence)}</td>
-</tr>`,
-          )
+</tr>`;
+          })
           .join("\n");
 
   const decisionRowsHtml =
@@ -764,7 +807,7 @@ export function buildSignOffDossierHtml(input: AuditExportBundleInput): string {
 
 <h2>Structural Changes (${escapeHtml(structuralChanges.length)})</h2>
 <ul>
-${structuralChanges.length === 0 ? "<li>No structural workbook changes detected.</li>" : structuralChanges.map((sc) => `<li><strong>[${escapeHtml(sc.severity.toUpperCase())}] ${escapeHtml(sc.sheet)}</strong>: ${escapeHtml(sc.detail)}</li>`).join("\n")}
+${structuralChanges.length === 0 ? `<li>${summary.mode === "single" ? "Single-workbook audit only — no second version provided for structural diffing." : "No structural workbook changes detected."}</li>` : structuralChanges.map((sc) => `<li><strong>[${escapeHtml(sc.severity.toUpperCase())}] ${escapeHtml(sc.sheet)}</strong>: ${escapeHtml(sc.detail)}</li>`).join("\n")}
 </ul>
 
 <h2>Reviewer Decision &amp; Sign-Off Log</h2>

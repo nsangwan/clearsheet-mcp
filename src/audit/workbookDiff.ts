@@ -772,7 +772,9 @@ export function diffWorkbooks(
         let signedDelta: number | null = null;
         let pctDelta: number | null = null;
         let pctDisplay = "Unavailable";
-        let isMaterial = isFormulaToHardcode || formulaChanged;
+        // Keep isMaterial strictly for numeric movements satisfying the active threshold
+        // (formula-only changes & formula-to-hardcode remain visible via formulaEquivalence / isFormulaToHardcode).
+        let isMaterial = false;
 
         if (numericBoth) {
           const calc = computeFinancialVariance(v1Val, v2Val, policy);
@@ -780,7 +782,7 @@ export function diffWorkbooks(
           signedDelta = calc.signedDelta;
           pctDelta = calc.pctDelta;
           pctDisplay = calc.pctDisplay;
-          isMaterial = isMaterial || calc.isMaterial;
+          isMaterial = calc.isMaterial;
         }
 
         if (variances.length >= AUDIT_LIMITS.maxVariances) {

@@ -571,7 +571,7 @@ function wireTabs(tabs) {
     };
   });
 }
-wireTabs([$("#import"), $("#spec-tab")]);
+wireTabs([$("#import"), $("#spec-tab"), $("#audit-tab")].filter(Boolean));
 wireTabs([$("#preview-tab"), $("#json-tab")]);
 wireTabs(Array.from(document.querySelectorAll('#connect [role="tab"]')));
 document.querySelectorAll("[data-copy]").forEach((button) => {

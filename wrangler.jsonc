@@ -7,7 +7,9 @@
     "binding": "ASSETS",
     "html_handling": "none",
     "run_worker_first": [
-      "/"
+      "/",
+      "/agents/*",
+      "/api/audit/*"
     ]
   },
   "compatibility_date": "2026-12-07",
@@ -32,11 +34,18 @@
       "head_sampling_rate": 0.1
     }
   },
+  "ai": {
+    "binding": "AI"
+  },
   "durable_objects": {
     "bindings": [
       {
         "name": "BILLING_LEDGER",
         "class_name": "BillingLedgerDO"
+      },
+      {
+        "name": "SHEET_ADVISOR",
+        "class_name": "SheetAdvisorAgent"
       }
     ]
   },
@@ -45,6 +54,12 @@
       "tag": "v1",
       "new_sqlite_classes": [
         "BillingLedgerDO"
+      ]
+    },
+    {
+      "tag": "v2",
+      "new_sqlite_classes": [
+        "SheetAdvisorAgent"
       ]
     }
   ]

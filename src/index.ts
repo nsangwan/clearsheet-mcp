@@ -1,4 +1,6 @@
 export { BillingLedgerDO } from "./billing/ledger-do";
+export { SheetAdvisorAgent } from "./agent/sheet-advisor-agent";
+import { handleAuditRoutes } from "./audit/routes";
 import { validate, packs, publicPacks, receiptProof } from "./billing/polar";
 import { fulfill, verifyWebhookHmac } from "./billing/webhooks";
 import { emitOps, OPS_APP, type OpsEventPayload } from "./opsTelemetry";
@@ -193,6 +195,10 @@ const worker = {
     const url = new URL(request.url),
       path = url.pathname,
       method = request.method;
+    if (path.startsWith("/agents/") || path.startsWith("/api/audit/")) {
+      const auditResp = await handleAuditRoutes(request, env);
+      if (auditResp) return auditResp;
+    }
     if (path === "/api/price-feedback") {
       if (method !== "POST")
         return new Response(null, { status: 405, headers: { Allow: "POST" } });
@@ -337,12 +343,16 @@ const worker = {
         if (path === "/") {
           const page = await env.ASSETS.fetch(new URL("/index.html", url));
           const res = new Response(page.body, page);
+          const isLocal = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
+          const wsOrigins = isLocal
+            ? "ws://localhost:* ws://127.0.0.1:* wss://clearsheet.pistacks.com"
+            : "wss://clearsheet.pistacks.com";
           res.headers.set(
             "Content-Security-Policy",
-            "default-src 'self'; script-src 'self' https://ops.pistacks.com https://static.cloudflareinsights.com; connect-src 'self' https://ops.pistacks.com https://cloudflareinsights.com; img-src 'self' blob:; object-src 'none'; frame-ancestors 'none'; base-uri 'none'",
+            `default-src 'self'; script-src 'self' https://ops.pistacks.com https://static.cloudflareinsights.com; connect-src 'self' https://ops.pistacks.com https://cloudflareinsights.com ${wsOrigins}; img-src 'self' blob:; object-src 'none'; frame-ancestors 'none'; base-uri 'none'`,
           );
           // Local previews must not send pageviews to the production beacon.
-          if (["localhost", "127.0.0.1", "[::1]"].includes(url.hostname))
+          if (isLocal)
             return new HTMLRewriter()
               .on('script[src="https://ops.pistacks.com/beacon.js"]', {
                 element(element) {
@@ -359,6 +369,9 @@ const worker = {
             "/style.css",
             "/app.js",
             "/import.js",
+            "/audit.js",
+            "/assets/chat-island.js",
+            "/assets/chat-island.css",
             "/sample.json",
             "/month-end.json",
             "/broken-formula.json",

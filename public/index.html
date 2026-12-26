@@ -16,6 +16,7 @@
       data-app="clearsheet-mcp"
     ></script>
     <script type="module" src="/app.js"></script>
+    <script type="module" src="/audit.js"></script>
   </head>
   <body>
     <header class="site-hdr">
@@ -102,6 +103,15 @@
                 >
                   JSON Spec
                 </button>
+                <button
+                  id="audit-tab"
+                  role="tab"
+                  aria-selected="false"
+                  aria-controls="audit-panel"
+                  tabindex="-1"
+                >
+                  Audit &amp; Diff .xlsx
+                </button>
               </div>
               <small class="pane-tag">1 · Input &amp; Rules</small>
             </div>
@@ -166,6 +176,53 @@
                 ><button id="verify">Verify free</button
                 ><button id="compile">Compile .xlsx <span>→</span></button>
               </div>
+            </div>
+            <div
+              id="audit-panel"
+              role="tabpanel"
+              aria-labelledby="audit-tab"
+              hidden
+            >
+              <form id="audit-form" class="audit-form">
+                <p class="audit-intro">
+                  Upload 1 workbook for formula &amp; hardcode integrity checks, or 2 workbooks (Baseline v1 &amp; Revised v2) for aligned variance diffing and live AI audit review.
+                </p>
+                <div id="audit-resume-bar" class="audit-resume" hidden>
+                  <span>Previous audit session available.</span>
+                  <button type="button" id="audit-resume-btn">Resume last audit</button>
+                </div>
+                <div class="audit-file-row">
+                  <label class="file-picker">
+                    <span>Baseline workbook (.xlsx / .csv)</span>
+                    <span id="audit-file1-name" class="audit-fname"></span>
+                    <input
+                      id="audit-file1"
+                      type="file"
+                      accept=".xlsx,.csv,.tsv"
+                      aria-label="Baseline workbook file"
+                    />
+                  </label>
+                  <label class="file-picker">
+                    <span>Revised workbook (optional for diff)</span>
+                    <span id="audit-file2-name" class="audit-fname"></span>
+                    <input
+                      id="audit-file2"
+                      type="file"
+                      accept=".xlsx,.csv,.tsv"
+                      aria-label="Revised workbook file"
+                    />
+                  </label>
+                </div>
+                <div id="audit-error" class="audit-err" role="alert"></div>
+                <div class="sources">
+                  <button type="submit" id="audit-submit" class="primary">
+                    Run workbook audit &amp; diff
+                  </button>
+                  <button type="button" id="audit-sample-btn">
+                    Try 4-tab sample model diff
+                  </button>
+                </div>
+              </form>
             </div>
           </div>
           <div class="pane">
@@ -270,8 +327,45 @@ Verify a workbook to inspect calculated cell values.</pre>
             <button type="button" id="broken-formula">
               Trigger caught #DIV/0! budget error (0 credits)
             </button>
+            <button type="button" id="audit-sample-example">
+              Audit 4-tab model diff (.xlsx + live AI review)
+            </button>
           </div>
         </details>
+
+        <section id="audit-workspace" class="audit-ws" aria-label="Workbook audit and diff results" hidden>
+          <div class="audit-ws-hdr">
+            <div>
+              <h2 id="audit-ws-title">Model Audit Results</h2>
+              <div id="audit-ws-meta" class="audit-ws-meta"></div>
+            </div>
+            <div class="audit-exports">
+              <a id="export-xlsx" class="download primary" href="#">↓ Audit Report (.xlsx)</a>
+              <a id="export-md" class="download" href="#">↓ Redline Pack (.md)</a>
+              <a id="export-csv" class="download" href="#">↓ Exceptions (.csv)</a>
+              <a id="export-html" class="download" href="#">↓ Sign-Off Dossier (.html)</a>
+              <button type="button" id="audit-delete-btn" class="audit-del-btn">Delete session</button>
+            </div>
+          </div>
+
+          <div id="audit-kpis" class="audit-kpis"></div>
+
+          <div class="audit-grid">
+            <div class="audit-evidence">
+              <div id="audit-evidence-tabs" role="tablist" aria-label="Audit views" class="audit-subtabs">
+                <button type="button" role="tab" id="etab-findings" aria-selected="true" aria-controls="audit-tab-findings">Formula &amp; Hardcode Audit</button>
+                <button type="button" role="tab" id="etab-variances" aria-selected="false" aria-controls="audit-tab-variances" tabindex="-1">Material Variances</button>
+                <button type="button" role="tab" id="etab-structural" aria-selected="false" aria-controls="audit-tab-structural" tabindex="-1">Structural Changes</button>
+                <button type="button" role="tab" id="etab-log" aria-selected="false" aria-controls="audit-tab-log" tabindex="-1">Sign-Off Log</button>
+              </div>
+              <div id="audit-tab-findings" role="tabpanel" aria-labelledby="etab-findings"></div>
+              <div id="audit-tab-variances" role="tabpanel" aria-labelledby="etab-variances" hidden></div>
+              <div id="audit-tab-structural" role="tabpanel" aria-labelledby="etab-structural" hidden></div>
+              <div id="audit-tab-log" role="tabpanel" aria-labelledby="etab-log" hidden></div>
+            </div>
+            <div id="audit-chat-host" class="audit-chat-col"></div>
+          </div>
+        </section>
       </section>
 
       <section class="lower" id="credits">

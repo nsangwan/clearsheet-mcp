@@ -359,7 +359,14 @@ async function run(action, autoDownload = false) {
     if (r.htmlReport) download(r.htmlReport, "text/html", "Report.html");
     if (verified) appendPacks(statusBar);
 
-    if (v.checksumSha256) show("pre", "SHA-256 " + v.checksumSha256);
+    if (v.checksumSha256) {
+      const d = show("details", "");
+      const s = document.createElement("summary");
+      s.textContent = "Verification seal";
+      const p = document.createElement("pre");
+      p.textContent = "SHA-256 " + v.checksumSha256;
+      d.append(s, p);
+    }
   } catch (e) {
     state.textContent = "Error";
     state.className = "bad";
@@ -666,9 +673,11 @@ loadSample("sample", true);
 // Polar's return URL guides redemption. Only the ledger can grant credits.
 const returned = new URLSearchParams(globalThis.location?.search);
 if (returned.get("checkout") === "cancel") {
+  $("#credits").open = true;
   $("#message").textContent = "Checkout canceled. Your preview is still available in the original tab.";
   $("#credits").scrollIntoView();
 } else if (returned.get("checkout_id") || returned.get("checkout") === "success") {
+  $("#credits").open = true;
   $("#message").textContent =
     "Enter the license key from your Polar email to add credits to this workspace.";
   $("#redeem input").focus();
@@ -684,3 +693,16 @@ if (returned.get("checkout") === "cancel") {
   };
   setTimeout(poll, 5000);
 }
+
+function openCreditsDrawer() {
+  const c = $("#credits");
+  if (c) c.open = true;
+}
+if (globalThis.location?.hash === "#credits") openCreditsDrawer();
+globalThis.addEventListener?.("hashchange", () => {
+  if (globalThis.location?.hash === "#credits") openCreditsDrawer();
+});
+globalThis.document?.addEventListener?.("click", (ev) => {
+  const a = ev.target?.closest?.('a[href="#credits"]');
+  if (a) openCreditsDrawer();
+});

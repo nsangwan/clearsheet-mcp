@@ -24,7 +24,7 @@
         <a class="brand" href="/">
           <img src="/icon.svg" width="34" height="34" alt="" />
           <span>ClearSheet</span>
-          <span class="brand-badge">XLSX Formula Gate</span>
+          <span class="brand-badge">Excel Formula Checker</span>
         </a>
         <a class="nav-link" href="#connect">MCP &amp; API</a>
         <a href="#credits" class="balance"><span id="balance">—</span> credits</a>
@@ -32,51 +32,15 @@
     </header>
 
     <div class="bezel-band">
-      <section class="hero">
+      <section class="hero hero-single">
         <div class="hero-copy">
-          <div class="kicker">PRE-COMPILE FORMULA &amp; ASSERTION VERIFIER</div>
-          <h1>Ship Excel workbooks whose formulas are proven before download</h1>
+          <div class="kicker">VERIFY EXCEL FORMULAS BEFORE YOU DOWNLOAD</div>
+          <h1>Turn pasted tables or spreadsheets into formula-checked Excel workbooks</h1>
           <p>
-            AI agents and scripts routinely export dead hardcoded totals or hidden
-            <code>#DIV/0!</code> bombs. <a href="#editor">Paste CSV/TSV rows</a>
-            or connect <a href="#connect">Cursor &amp; Claude via MCP</a> to evaluate
-            every <code>=SUM()</code> and cross-sheet balance check before generating
-            the <code>.xlsx</code> file.
+            Paste rows from Excel, Google Sheets, or AI output — or audit an existing <code>.xlsx</code> model — to catch broken <code>#DIV/0!</code> and <code>#REF!</code> formulas before anyone opens the file.
           </p>
-          <button type="button" id="sample" class="primary">Verify sample workbook · Free</button>
-          <p class="price">
-            Samples and formula checks are free. Each custom download costs one credit.
-            <a href="#credits">See one-time packs · $10 for 500 credits or $29 for 2,000.</a>
-          </p>
-        </div>
-
-        <aside class="specimen" aria-label="Caught spreadsheet formula error specimen">
-          <div class="spec-hdr">
-            <span>CAUGHT PRE-EXPORT TRACE</span>
-            <span class="spec-pill">0 CREDITS ON ERROR</span>
-          </div>
-          <div class="spec-row spec-fail">
-            <div class="spec-cell">
-              <strong>Departments!D2 · #DIV/0! Blocked</strong>
-              <span>BLOCKED</span>
-            </div>
-            <p>
-              <code>=(C2-B2)/B2</code> where Marketing <code>Budget B2 = 0</code> &amp;
-              <code>Actual C2 = 20,400</code> caught before CFO export.
-            </p>
-          </div>
-          <div class="spec-row spec-pass">
-            <div class="spec-cell">
-              <strong>Summary!C5 = Departments!C6 ($112,500)</strong>
-              <span>VERIFIED</span>
-            </div>
-            <p>
-              Cross-sheet ledger assertion and <code>Revenue!D6 = SUM(D2:D5)</code>
-              (<code>$103,000</code>) evaluate cleanly with SHA-256 seal.
-            </p>
-          </div>
-        </aside>
-      </section>
+          <button type="button" id="sample" class="primary">Try sample workbook · Free</button>
+        </div></section>
     </div>
 
     <main>
@@ -262,55 +226,7 @@ Verify a workbook to inspect calculated cell values.</pre>
               tabindex="0"
               aria-live="polite"
             >
-              <h2>Revenue · Verified Formula Preview</h2>
-              <table class="example">
-                <thead>
-                  <tr>
-                    <th>Quarter</th>
-                    <th>Sales</th>
-                    <th>Costs</th>
-                    <th>Profit</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  <tr>
-                    <td>Q1</td>
-                    <td>42,000</td>
-                    <td>26,000</td>
-                    <td>16,000</td>
-                  </tr>
-                  <tr>
-                    <td>Q2</td>
-                    <td>58,000</td>
-                    <td>30,000</td>
-                    <td>28,000</td>
-                  </tr>
-                  <tr>
-                    <td>Q3</td>
-                    <td>51,000</td>
-                    <td>28,000</td>
-                    <td>23,000</td>
-                  </tr>
-                  <tr>
-                    <td>Q4</td>
-                    <td>76,000</td>
-                    <td>40,000</td>
-                    <td>36,000</td>
-                  </tr>
-                </tbody>
-                <tfoot>
-                  <tr>
-                    <th>Total</th>
-                    <td>227,000</td>
-                    <td>124,000</td>
-                    <td>$103,000</td>
-                  </tr>
-                </tfoot>
-              </table>
-              <p>
-                Live formula <code>=SUM(D2:D5)</code> evaluates to
-                <strong>$103,000</strong> inside Excel rather than static text.
-              </p>
+              <p class="empty-preview-hint">Paste rows on the left or click <strong>Try sample workbook</strong> above to preview live Excel formulas here.</p>
             </div>
             <div id="status" aria-live="polite">
               Verify your rows or click a preset below to test the formula gate.
@@ -339,10 +255,15 @@ Verify a workbook to inspect calculated cell values.</pre>
               <div id="audit-ws-meta" class="audit-ws-meta"></div>
             </div>
             <div class="audit-exports">
-              <a id="export-xlsx" class="download primary" href="#">↓ Audit Report (.xlsx)</a>
-              <a id="export-md" class="download" href="#">↓ Redline Pack (.md)</a>
-              <a id="export-csv" class="download" href="#">↓ Exceptions (.csv)</a>
-              <a id="export-html" class="download" href="#">↓ Sign-Off Dossier (.html)</a>
+              <a id="export-xlsx" class="download primary" href="#">↓ Download Audit Workbook</a>
+              <a id="export-csv" class="download" href="#">↓ Exceptions Spreadsheet</a>
+              <details class="more-exports">
+                <summary>More formats</summary>
+                <div class="more-exports-row">
+                  <a id="export-md" class="download" href="#">↓ Review Notes &amp; Queries</a>
+                  <a id="export-html" class="download" href="#">↓ Printable Sign-Off Summary</a>
+                </div>
+              </details>
               <button type="button" id="audit-delete-btn" class="audit-del-btn">Delete session</button>
             </div>
           </div>
@@ -368,7 +289,9 @@ Verify a workbook to inspect calculated cell values.</pre>
         </section>
       </section>
 
-      <section class="lower" id="credits">
+      <details class="lower connect-drawer" id="credits">
+        <summary class="connect-summary">Download credits &amp; license key ($10 for 500 or $29 for 2,000 — never expire)</summary>
+        <div class="connect-body">
         <div>
           <div class="sec-kicker">DOWNLOAD CREDITS</div>
           <h2>Non-expiring credit packs</h2>
@@ -432,7 +355,8 @@ Verify a workbook to inspect calculated cell values.</pre>
           <p class="key-note"><a href="mailto:nitin@pistacks.com?subject=ClearSheet%20Wise%20B2B%20invoice&amp;body=Company%3A%20%0ABilling%20email%3A%20%0ACredit%20pack%3A%20">Request a Wise B2B invoice</a></p>
           <p id="message" role="alert"></p>
         </div>
-      </section>
+        </div>
+      </details>
 
       <details class="lower connect-drawer" id="connect">
         <summary class="connect-summary">

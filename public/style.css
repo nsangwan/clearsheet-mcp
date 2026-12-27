@@ -1349,3 +1349,9 @@ details:not([open]) > :not(summary) {
     grid-template-columns: 1fr;
   }
 }
+
+.hero.hero-single { grid-template-columns: minmax(0, 44rem); }
+.empty-preview-hint { color: #475569; margin: 1rem 0; line-height: 1.55; }
+.more-exports { display: inline-block; }
+.more-exports summary { cursor: pointer; font-weight: 600; font-size: 0.86rem; padding: 0.35rem 0.6rem; }
+.more-exports-row { display: inline-flex; gap: 0.45rem; flex-wrap: wrap; margin-top: 0.4rem; }

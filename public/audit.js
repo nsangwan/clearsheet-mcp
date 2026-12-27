@@ -1,3 +1,5 @@
+import { internal, setBalance, unlockDownload } from "./app.js";
+
 const STORAGE_KEY = "clearsheet_audit_session";
 
 const $ = (s) => document.querySelector(s);
@@ -298,12 +300,58 @@ function renderWorkspace(snapshot) {
     kpis.append(card);
   }
 
-  // Export links (use cookie auth on same-origin GET)
-  const baseExport = `/api/audit/workspaces/${encodeURIComponent(s.workspaceId)}/export`;
-  $("#export-xlsx").href = `${baseExport}/xlsx`;
-  $("#export-md").href = `${baseExport}/md`;
-  $("#export-csv").href = `${baseExport}/csv`;
-  $("#export-html").href = `${baseExport}/html`;
+  const cost = $("#audit-cost");
+  const sample = s.workspaceId.startsWith("ws_demo_");
+  const offerCredits = () => {
+    const link = el("a", "", "Buy credits or recover a receipt");
+    link.href = "#credits";
+    cost.replaceChildren("One credit required. ", link);
+  };
+  cost.textContent = sample
+    ? "Sample downloads are free." : "Each report download costs one credit.";
+  for (const format of ["xlsx", "md", "csv", "html"]) {
+    $("#export-" + format).onclick = async (event) => {
+      event.preventDefault();
+      if (busy || !activeSession) return;
+      if (!sample && $("#balance").textContent === "0") {
+        unlockDownload();
+        offerCredits();
+        return;
+      }
+      busy = true;
+      cost.textContent = "Preparing report…";
+      try {
+        const response = await fetch(`/api/audit/workspaces/${encodeURIComponent(s.workspaceId)}/export/${format}`, {
+          headers: {
+            Authorization: "Bearer " + localStorage.getItem("workspace"),
+            "X-Audit-Token": activeSession.accessToken,
+            ...(internal ? { "X-PiStack-Internal": "1" } : {}),
+          },
+        });
+        if (response.status === 402) {
+          setBalance(0);
+          offerCredits();
+          return;
+        }
+        if (!response.ok) throw new Error();
+        const link = document.createElement("a");
+        link.download = response.headers.get("Content-Disposition")?.match(/filename="([^"]+)"/)?.[1] || "Report." + format;
+        link.href = URL.createObjectURL(await response.blob());
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(link.href), 30000);
+        const balance = response.headers.get("X-Credits-Remaining");
+        if (balance !== null) {
+          setBalance(Number(balance));
+          localStorage.setItem("creditsUpdated", crypto.randomUUID());
+        }
+        cost.textContent = balance === null ? "Free sample downloaded." : "1 credit used. Each additional download costs one credit.";
+      } catch {
+        cost.textContent = "Download interrupted. Check your downloads and balance before retrying.";
+      } finally {
+        busy = false;
+      }
+    };
+  }
 
   // Evidence panels
   const findingsHost = $("#audit-tab-findings");

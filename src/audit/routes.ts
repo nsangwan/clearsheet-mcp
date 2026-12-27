@@ -1,4 +1,5 @@
 import { routeAgentRequest } from "agents";
+import { upgradeInfo, upgradeLinks } from "../mcp";
 import { z } from "zod";
 import { hash } from "../engine/xlsxWriter";
 import {
@@ -125,6 +126,7 @@ const actionBodySchema = z.strictObject({
 export async function handleAuditRoutes(
   request: Request,
   env: Env,
+  track: (stage: "export_attempt" | "export") => void,
 ): Promise<Response | null> {
   const url = new URL(request.url);
   const path = url.pathname;
@@ -238,7 +240,8 @@ export async function handleAuditRoutes(
       }
 
       const workspaceId =
-        "ws_" + crypto.randomUUID().replaceAll("-", "").slice(0, 16);
+        // Only the server-generated fixture can receive this namespace.
+        (contentType.startsWith("application/json") ? "ws_demo_" : "ws_") + crypto.randomUUID().replaceAll("-", "").slice(0, 16);
       const tokenBytes = new Uint8Array(32);
       crypto.getRandomValues(tokenBytes);
       const accessToken =
@@ -343,6 +346,19 @@ export async function handleAuditRoutes(
   const exportMatch = /^export\/(xlsx|md|csv|html)$/.exec(subpath);
   if (exportMatch && method === "GET") {
     const format = exportMatch[1] as "xlsx" | "md" | "csv" | "html";
+    const sample = workspaceId.startsWith("ws_demo_");
+    const token = request.headers.get("Authorization")?.match(/^Bearer\s+(\S{1,256})$/i)?.[1]
+      ?? request.headers.get("X-Client-Key");
+    const ledger = env.BILLING_LEDGER.getByName("global-v1");
+    const id = token ? await hash("key:" + token) : null;
+    const paymentRequired = () => noStoreJson({
+      ok: false, error: "OUT_OF_CREDITS", creditsCharged: 0, creditsRemaining: 0,
+      upgrade: upgradeInfo, repairHint: "Redeem a pack or recover your receipt." + upgradeLinks,
+    }, 402);
+    if (!sample) {
+      track("export_attempt");
+      if (!id || !(await ledger.balance(id))) return paymentRequired();
+    }
     const file = await stub.exportDeliverable(format);
     if (!file) {
       return noStoreJson({ ok: false, error: "Workspace not found" }, 404);
@@ -358,6 +374,12 @@ export async function handleAuditRoutes(
         "Content-Security-Policy",
         "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
       );
+    }
+    if (!sample) {
+      const remaining = await ledger.debit(id!);
+      if (remaining === null) return paymentRequired();
+      headers.set("X-Credits-Remaining", String(remaining));
+      track("export");
     }
     return new Response(file.body, { status: 200, headers });
   }

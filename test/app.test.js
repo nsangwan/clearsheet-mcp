@@ -4,6 +4,7 @@ import {
   createExecutionContext,
   waitOnExecutionContext,
 } from "cloudflare:test";
+import { hash } from "../src/engine/xlsxWriter";
 import worker from "../src/index";
 import closeSpec from "../public/month-end.json";
 import broken from "../public/broken-formula.json";
@@ -33,6 +34,8 @@ async function openApp(
     after: vi.fn(),
     click: vi.fn(),
     focus: vi.fn(),
+    querySelector: element,
+    reset: vi.fn(),
     setAttribute(name, value) {
       this[name] = value;
     },
@@ -319,6 +322,12 @@ it("imports, verifies for free and downloads one charged workbook with own-data 
         stages.push(JSON.parse(options.body).stage);
         return new Response();
       }
+      if (url.endsWith("/verify")) {
+        const ledger = env.BILLING_LEDGER.getByName("global-v1");
+        const receipt = crypto.randomUUID();
+        await ledger.paid(crypto.randomUUID(), "CS5H", receipt);
+        await ledger.redeem(await hash("key:" + options.headers.Authorization.slice(7)), { receipt });
+      }
       const ctx = createExecutionContext();
       const response = await worker.fetch(
         new Request("https://clearsheet.example" + url, {
@@ -345,7 +354,7 @@ it("imports, verifies for free and downloads one charged workbook with own-data 
   expect(stages).toEqual(["real_run", "own_data_success"]);
   const button = status.children[0];
   expect(button.textContent).toBe(
-    "Compile & download .xlsx · 1 credit (100 remaining)",
+    "Compile & download .xlsx · 1 credit (500 remaining)",
   );
   const running = button.onclick();
   expect(button.disabled).toBe(true);
@@ -361,9 +370,9 @@ it("imports, verifies for free and downloads one charged workbook with own-data 
     "own_data_success",
     "own_data_compile_success",
   ]);
-  expect($("#balance").textContent).toBe(99);
+  expect($("#balance").textContent).toBe(499);
   expect($("#output").children[0].children[1].textContent).toBe(
-    "1 credit used · 99 remaining",
+    "1 credit used · 499 remaining",
   );
   expect(
     $("#state").textContent,
@@ -460,7 +469,7 @@ it("recovers from a CSV compile 402 without retrying a paid action after redempt
   request.mockResolvedValueOnce(
     Response.json({ creditsAdded: 500, creditsRemaining: 500 }),
   );
-  await $("#redeem").onsubmit({ preventDefault() {} });
+  await $("#redeem").onsubmit({ target: $("#redeem"), preventDefault() {} });
   expect(request.mock.calls.map(([, url]) => url)).toEqual([
     "/api/v1/verify",
     "/api/v1/compile",
@@ -568,4 +577,18 @@ it("restores download after redemption in another tab without charging", async (
     "/api/v1/verify",
   ]);
   expect($("#status").children[0].textContent).toContain("500 remaining");
+});
+
+it("recovers a receipt with the current workspace and never auto-compiles", async () => {
+  const { $, request } = await openApp(() => Response.json(sample));
+  const target = $("#recover");
+  const orderId = crypto.randomUUID();
+  target.elements = { orderId: { value: orderId }, email: { value: "buyer@example.org" } };
+  request.mockResolvedValueOnce(Response.json({ ok: true, creditsAdded: 500, creditsRemaining: 500 }));
+  await target.onsubmit({ target, preventDefault() {} });
+  expect(request).toHaveBeenCalledTimes(1);
+  const [options, path] = request.mock.calls[0];
+  expect(path).toBe("/api/v1/credits/recover");
+  expect(JSON.parse(options.body)).toEqual({ orderId, email: "buyer@example.org" });
+  expect($("#balance").textContent).toBe(500);
 });

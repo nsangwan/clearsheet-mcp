@@ -26,6 +26,8 @@ export type OpsEventPayload =
         | "own_data_compile_success"
         | "real_run"
         | "mcp_call"
+        | "export_attempt"
+        | "export"
         | "upgrade_click";
       route: string;
       context?: string;

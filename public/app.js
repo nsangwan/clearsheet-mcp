@@ -15,10 +15,28 @@ let key = localStorage.getItem("workspace") || crypto.randomUUID(),
   urls = [];
 localStorage.setItem("workspace", key);
 const flags = new URLSearchParams(globalThis.location?.search);
-const internal =
+export const internal =
   globalThis.navigator?.webdriver === true ||
   localStorage.getItem("pistack_internal") === "1" ||
   ["qa", "internal", "preview", "sample", "replay"].some((k) => flags.has(k));
+if (internal) {
+  for (const link of document.querySelectorAll("#credits .packs a")) {
+    link.referrerPolicy = "no-referrer";
+  }
+}
+
+export function setBalance(value) {
+  remaining = value;
+  $("#balance").textContent = remaining;
+  updateCompileLabel(verifiedSample);
+}
+
+export function unlockDownload() {
+  if (!internal) {
+    fetch("/api/v1/export-attempt", { method: "POST", keepalive: true }).catch(() => {});
+  }
+}
+
 async function api(path, data, example = false) {
   const r = await fetch("/api/v1/" + path, {
     method: data === undefined ? "GET" : "POST",
@@ -41,9 +59,7 @@ async function api(path, data, example = false) {
     result?.creditsRemaining != null &&
     (path !== "credits/balance" || remaining == null)
   ) {
-    remaining = result.creditsRemaining;
-    $("#balance").textContent = remaining;
-    updateCompileLabel(verifiedSample);
+    setBalance(result.creditsRemaining);
   }
   if (r.status === 402 && result?.error === "OUT_OF_CREDITS") return result;
   if (!r.ok)
@@ -295,7 +311,8 @@ async function run(action, autoDownload = false) {
         awaitingCredits = true;
         const redeem = document.createElement("a");
         redeem.href = "#credits";
-        redeem.textContent = "Out of credits. Redeem a license to download.";
+        redeem.textContent = "Unlock download · 1 credit";
+        redeem.onclick = unlockDownload;
         const notice = document.createElement("span");
         notice.setAttribute("role", "alert");
         notice.append(redeem);
@@ -605,12 +622,19 @@ $("#workspace-form").onsubmit = (event) => {
       "Use 16–256 letters, digits, dots, underscores or hyphens.";
   }
 };
-$("#redeem").onsubmit = async (e) => {
+$("#recover").onsubmit = $("#redeem").onsubmit = async (e) => {
   e.preventDefault();
+  const receipt = e.target === $("#recover");
+  const button = e.target.querySelector("button");
+  button.disabled = true;
   try {
-    const r = await api("credits/redeem", {
-      licenseKey: $("#redeem input").value,
-    });
+    const r = receipt
+      ? await api("credits/recover", {
+          orderId: e.target.elements.orderId.value.trim(),
+          email: e.target.elements.email.value.trim(),
+        })
+      : await api("credits/redeem", { licenseKey: $("#redeem input").value });
+    e.target.reset();
     $("#message").textContent = r.creditsAdded
       ? "Added " + r.creditsAdded + " credits."
       : "Already redeemed.";
@@ -620,7 +644,11 @@ $("#redeem").onsubmit = async (e) => {
       await run("verify");
     }
   } catch (e) {
-    $("#message").textContent = e.message;
+    $("#message").textContent = receipt
+      ? "Couldn’t recover credits. Check your order ID, email and original workspace. If you just paid, try again in a minute."
+      : "Couldn’t redeem this license. Check your key or recover credits with your Polar receipt.";
+  } finally {
+    button.disabled = false;
   }
 };
 // Checkout opens in another tab. Recheck this workspace before restoring download.
@@ -628,9 +656,7 @@ globalThis.addEventListener?.("storage", async (event) => {
   if (event.key !== "creditsUpdated" || running) return;
   const balance = await api("credits/balance").catch(() => null);
   if (running || !balance?.ok || balance.creditsRemaining == null) return;
-  remaining = balance.creditsRemaining;
-  $("#balance").textContent = remaining;
-  updateCompileLabel(verifiedSample);
+  setBalance(balance.creditsRemaining);
   if (remaining > 0 && awaitingCredits) await run("verify");
 });
 api("credits/balance").catch(() => {
@@ -639,8 +665,22 @@ api("credits/balance").catch(() => {
 loadSample("sample", true);
 // Polar's return URL guides redemption. Only the ledger can grant credits.
 const returned = new URLSearchParams(globalThis.location?.search);
-if (returned.get("checkout") === "success" && returned.get("checkout_id")) {
+if (returned.get("checkout") === "cancel") {
+  $("#message").textContent = "Checkout canceled. Your preview is still available in the original tab.";
+  $("#credits").scrollIntoView();
+} else if (returned.get("checkout_id") || returned.get("checkout") === "success") {
   $("#message").textContent =
     "Enter the license key from your Polar email to add credits to this workspace.";
   $("#redeem input").focus();
+  // A checkout ID is not a receipt. Only refresh the original workspace balance.
+  let retries = 6;
+  const poll = async () => {
+    if (remaining > 0 || running) return;
+    const result = await api("credits/balance").catch(() => null);
+    if (result?.creditsRemaining > 0) {
+      setBalance(result.creditsRemaining);
+      $("#message").textContent = "Credits available. Return to your workbook to download.";
+    } else if (--retries) setTimeout(poll, 5000);
+  };
+  setTimeout(poll, 5000);
 }

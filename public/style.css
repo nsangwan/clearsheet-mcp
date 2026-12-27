@@ -950,22 +950,22 @@ form input {
   color: var(--ink-2);
 }
 
-.price-feedback {
+:is(.price-feedback, .receipt) {
   margin-top: 14px;
   font-size: 13.5px;
   color: var(--ink-2);
   min-width: 0;
 }
 
-.price-feedback form {
+:is(.price-feedback, .receipt) form {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   max-width: 400px;
   margin-top: 10px;
 }
 
-.price-feedback input,
-.price-feedback textarea {
+:is(.price-feedback, .receipt) input,
+:is(.price-feedback, .receipt) textarea {
   display: block;
   width: 100%;
   margin-top: 4px;
@@ -977,7 +977,7 @@ form input {
   resize: vertical;
 }
 
-.price-feedback button {
+:is(.price-feedback, .receipt) button {
   justify-self: start;
 }
 

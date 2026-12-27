@@ -9,7 +9,7 @@ Use the hosted Streamable HTTP endpoint `https://clearsheet.pistacks.com/mcp`. I
 
 ## Workflow
 
-1. Call `check_credit_balance` with `{}` when you need to confirm remaining compile credits (new identities start with 100 free credits).
+1. Call `check_credit_balance` with `{}` when you need to confirm remaining compile credits (new identities start with zero credits).
 2. Build a workbook spec with `sheets` (rows starting at `A1` or sparse `cells`), wrap untrusted text strings in `{"value": "..."}`, include explicit `assertions` for totals/reconciliations, and pin `asOf` when formulas use `TODAY()`.
 3. Call `verify_spreadsheet_formulas` (free). Parse the JSON text response and check `verification.zeroErrorProof`, `errors`, `assertions`, and `values`. Fix any failing cell or cycle before compiling.
 4. For a standalone chart without compiling a workbook, call `render_verified_svg_chart` (free) and save the returned UTF-8 SVG.

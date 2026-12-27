@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta
       name="description"
-      content="Turn pasted tables, CSVs, or JSON specs into formula-checked Excel (.xlsx) workbooks that catch #DIV/0! and #REF! errors before download. Includes 100 free workbooks and MCP access."
+      content="Turn pasted tables, CSVs, or JSON specs into formula-checked Excel (.xlsx) workbooks that catch #DIV/0! and #REF! errors before download. Preview for free. Download with credits."
     />
     <title>ClearSheet — Formula-Checked Excel (.xlsx) Workbooks &amp; MCP Server</title>
     <link rel="icon" href="/icon.svg" />
@@ -45,8 +45,7 @@
           </p>
           <button type="button" id="sample" class="primary">Verify sample workbook · Free</button>
           <p class="price">
-            You get 100 free credits without a card. Samples and formula checks are free.
-            Downloading a custom <code>.xlsx</code> costs 1 credit.
+            Samples and formula checks are free. Each custom download costs one credit.
             <a href="#credits">See one-time packs · $10 for 500 credits or $29 for 2,000.</a>
           </p>
         </div>
@@ -348,6 +347,7 @@ Verify a workbook to inspect calculated cell values.</pre>
             </div>
           </div>
 
+          <p id="audit-cost" role="status"></p>
           <div id="audit-kpis" class="audit-kpis"></div>
 
           <div class="audit-grid">
@@ -370,7 +370,7 @@ Verify a workbook to inspect calculated cell values.</pre>
 
       <section class="lower" id="credits">
         <div>
-          <div class="sec-kicker">PAY-PER-COMPILE LEDGER</div>
+          <div class="sec-kicker">DOWNLOAD CREDITS</div>
           <h2>Non-expiring credit packs</h2>
           <p>
             Buy once via Polar to receive a <code>CS5H-…</code> or
@@ -381,7 +381,7 @@ Verify a workbook to inspect calculated cell values.</pre>
         <div>
           <div class="packs">
             <div>
-              <a href="/checkout/CS5H" target="_blank" rel="noopener noreferrer"
+              <a href="/checkout/CS5H" target="_blank" rel="noopener" referrerpolicy="origin"
                 ><span class="pack-meta"
                   ><span>500 workbook credits · One-time</span
                   ><small class="pack-note"
@@ -393,13 +393,12 @@ Verify a workbook to inspect calculated cell values.</pre>
                 <form method="post" action="/api/price-feedback">
                   <label>Email<input type="email" name="email" autocomplete="email" required maxlength="254"></label>
                   <label>What would you pay?<input name="targetPrice" placeholder="e.g. $5 for 500 credits" required maxlength="120"></label>
-                  <label>Note (optional)<textarea name="note" rows="2" maxlength="1000"></textarea></label>
                   <button type="submit">Send feedback</button>
                   <span role="status"></span>
                 </form>
               </details>
             </div>
-            <a href="/checkout/CS2K" target="_blank" rel="noopener noreferrer"
+            <a href="/checkout/CS2K" target="_blank" rel="noopener" referrerpolicy="origin"
               ><span class="pack-meta"
                 ><span>2,000 workbook credits</span
                 ><small class="pack-note"
@@ -422,6 +421,15 @@ Verify a workbook to inspect calculated cell values.</pre>
               required
             /><button class="primary">Redeem license</button>
           </form>
+          <details class="receipt" id="receipt">
+            <summary>Recover credits with a Polar receipt</summary>
+            <form id="recover" method="post">
+              <label>Order ID from your receipt<input name="orderId" required maxlength="36"></label>
+              <label>Checkout email<input name="email" type="email" required autocomplete="email"></label>
+              <button class="primary">Recover credits</button>
+            </form>
+          </details>
+          <p class="key-note"><a href="mailto:nitin@pistacks.com?subject=ClearSheet%20Wise%20B2B%20invoice&amp;body=Company%3A%20%0ABilling%20email%3A%20%0ACredit%20pack%3A%20">Request a Wise B2B invoice</a></p>
           <p id="message" role="alert"></p>
         </div>
       </section>
@@ -434,7 +442,7 @@ Verify a workbook to inspect calculated cell values.</pre>
           <p>
             Point any MCP client at
             <code>https://clearsheet.pistacks.com/mcp</code>
-            — includes 100 free compiles, and formula verification stays free.
+            — formula verification is free.
           </p>
           <label class="include-key"
             ><input id="include-key" type="checkbox" /> Embed this browser’s

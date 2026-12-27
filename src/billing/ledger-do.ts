@@ -9,10 +9,12 @@ export class BillingLedgerDO extends DurableObject<Env> {
   private sql = this.ctx.storage.sql;
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
-    // Keep the original free/legacy balance. Each new purchase owns its remainder.
+    // Only claimed legacy accounts and unrevoked purchases fund downloads.
     this.sql.exec(`
       CREATE TABLE IF NOT EXISTS accounts(id TEXT PRIMARY KEY, credits INTEGER NOT NULL CHECK(credits>=0));
       CREATE TABLE IF NOT EXISTS claims(id TEXT PRIMARY KEY, owner TEXT NOT NULL);
+      CREATE INDEX IF NOT EXISTS by_claim_owner ON claims(owner);
+      CREATE TABLE IF NOT EXISTS clicks(visitor TEXT PRIMARY KEY, expires INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS orders(
         id TEXT PRIMARY KEY, pack TEXT, receipt TEXT, owner TEXT,
         remaining INTEGER NOT NULL DEFAULT 0 CHECK(remaining>=0), revoked INTEGER NOT NULL DEFAULT 0
@@ -32,11 +34,16 @@ export class BillingLedgerDO extends DurableObject<Env> {
       this.sql.exec("ALTER TABLE pending_paid ADD COLUMN total_cents INTEGER");
     }
   }
+  firstClick(visitor: string) {
+    const now = Date.now();
+    this.sql.exec("DELETE FROM clicks WHERE expires<=?", now);
+    return this.sql.exec("INSERT OR IGNORE INTO clicks VALUES(?,?)", visitor, now + 30000).rowsWritten > 0;
+  }
   balance(id: string) {
     return this.sql
       .exec<{ credits: number }>(
         `
-      SELECT COALESCE((SELECT credits FROM accounts WHERE id=?),100)
+      SELECT COALESCE((SELECT credits FROM accounts WHERE id=? AND EXISTS (SELECT 1 FROM claims WHERE owner=accounts.id)),0)
         + COALESCE(SUM(remaining),0) AS credits FROM orders WHERE owner=? AND revoked=0`,
         id,
         id,
@@ -45,13 +52,12 @@ export class BillingLedgerDO extends DurableObject<Env> {
   }
   debit(id: string) {
     return this.ctx.storage.transactionSync(() => {
-      this.sql.exec("INSERT OR IGNORE INTO accounts VALUES(?,100)", id);
-      const free = this.sql.exec(
-        "UPDATE accounts SET credits=credits-1 WHERE id=? AND credits>0",
+      const legacy = this.sql.exec(
+        "UPDATE accounts SET credits=credits-1 WHERE id=? AND credits>0 AND EXISTS (SELECT 1 FROM claims WHERE owner=accounts.id)",
         id,
       ).rowsWritten;
       if (
-        !free &&
+        !legacy &&
         !this.sql.exec(
           `
         UPDATE orders SET remaining=remaining-1 WHERE id=(

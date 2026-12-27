@@ -18,7 +18,7 @@ afterEach(async () => {
     env.BILLING_LEDGER.getByName("global-v1"),
     async (_, state) => {
       await state.storage.deleteAlarm();
-      state.storage.sql.exec("DELETE FROM pending_paid");
+      state.storage.sql.exec("DELETE FROM pending_paid; DELETE FROM clicks");
     },
   );
 });
@@ -45,6 +45,12 @@ async function request(
   );
   await waitOnExecutionContext(ctx);
   return { status: r.status, ...(await r.json<any>()) };
+}
+async function fund(key: string) {
+  const ledger = env.BILLING_LEDGER.getByName("global-v1");
+  const receipt = crypto.randomUUID();
+  await ledger.paid(crypto.randomUUID(), "CS5H", receipt);
+  await ledger.redeem(await hash("key:" + key), { receipt });
 }
 const post = (action: string, data?: unknown, key?: string) =>
   request("/api/v1/" + action, data, key);
@@ -76,11 +82,11 @@ it.each([
       errors: [{ code, formula, cell: "Test!A1" }],
     },
     creditsCharged: 0,
-    creditsRemaining: 100,
+    creditsRemaining: 0,
   });
   expect(r.xlsxBase64).toBeUndefined();
   expect((await post("credits/balance", undefined, key)).creditsRemaining).toBe(
-    100,
+    0,
   );
 });
 it("blocks billing on failed assertions", async () => {
@@ -105,7 +111,7 @@ it("compiles Revenue for free, returns independently hashed bytes and printable 
   expect(v).toMatchObject({
     ok: true,
     creditsCharged: 0,
-    creditsRemaining: 100,
+    creditsRemaining: 0,
     values: { "Revenue!D6": 103000 },
   });
   expect(v.xlsxBase64).toBeUndefined();
@@ -114,9 +120,9 @@ it("compiles Revenue for free, returns independently hashed bytes and printable 
     ok: true,
     isSample: true,
     creditsUsed: 0,
-    remainingCredits: 100,
+    remainingCredits: 0,
     creditsCharged: 0,
-    creditsRemaining: 100,
+    creditsRemaining: 0,
     verification: { zeroErrorProof: true, formulaCount: 7 },
   });
   const bytes = Uint8Array.from(atob(result.xlsxBase64), (c) =>
@@ -129,7 +135,7 @@ it("compiles Revenue for free, returns independently hashed bytes and printable 
   expect(result.htmlReport).toContain(result.chartsSvg[0]);
   expect(result.htmlReport).toContain("Verified");
   expect((await post("credits/balance", undefined, key)).creditsRemaining).toBe(
-    100,
+    0,
   );
 });
 it.each([
@@ -156,24 +162,27 @@ it.each([
 ] as const)("charges for %s", async (_, data, headers) => {
   const key = crypto.randomUUID();
   expect(await post("credits/balance", undefined, key)).toMatchObject({
-    creditsRemaining: 100,
+    creditsRemaining: 0,
   });
+  await fund(key);
   expect(await request("/api/v1/compile", data, key, headers)).toMatchObject({
     ok: true,
     isSample: false,
     creditsUsed: 1,
     creditsCharged: 1,
-    remainingCredits: 99,
-    creditsRemaining: 99,
+    remainingCredits: 499,
+    creditsRemaining: 499,
   });
   expect(await post("credits/balance", undefined, key)).toMatchObject({
-    creditsRemaining: 99,
+    creditsRemaining: 499,
   });
 });
 it("serializes concurrent debits without overdrawing", async () => {
   const ledger = env.BILLING_LEDGER.getByName("race");
+  await ledger.paid("race", "CS5H", "proof");
+  await ledger.redeem("test", { receipt: "proof" });
   const results = await Promise.all(
-    Array.from({ length: 102 }, () => ledger.debit("test")),
+    Array.from({ length: 502 }, () => ledger.debit("test")),
   );
   expect(results.filter((r) => r === null)).toHaveLength(2);
   expect(await ledger.balance("test")).toBe(0);
@@ -191,7 +200,7 @@ it("checks input and chart ranges before charging", async () => {
     });
   }
   expect((await post("credits/balance", undefined, key)).creditsRemaining).toBe(
-    100,
+    0,
   );
 });
 it("serves explicit and verified chart data", async () => {
@@ -243,7 +252,7 @@ it.each(["CS5H", "CS2K"] as const)(
       key: licenseKey,
       organization_id,
     });
-    expect((await claim()).creditsRemaining).toBe(100 + pack.credits);
+    expect((await claim()).creditsRemaining).toBe(pack.credits);
     expect((await post("credits/redeem", { licenseKey })).status).toBe(409);
   },
 );
@@ -298,7 +307,7 @@ it("links each credit pack to its tracking context and lists agent integrations"
   ];
   for (const id of Object.keys(packs)) {
     selectors.push(
-      `#credits a[href="/checkout/${id}"][target="_blank"][rel="noopener noreferrer"]`,
+      `#credits a[href="/checkout/${id}"][target="_blank"][rel="noopener"][referrerpolicy="origin"]`,
     );
   }
   expect(await response.clone().text()).not.toMatch(/data-ops-upgrade|upgrade_click|buy\.polar\.sh/);
@@ -332,7 +341,7 @@ it("reconciles the close and compiles a chart without counting real activity", a
   expect(await run("verify")).toMatchObject({
     ok: true,
     creditsCharged: 0,
-    creditsRemaining: 100,
+    creditsRemaining: 0,
     verification: { formulaCount: 23, zeroErrorProof: true },
     values: { "Summary!C5": 112500, "Summary!D6": 7220, "Summary!E2": 0.05 },
   });
@@ -341,12 +350,12 @@ it("reconciles the close and compiles a chart without counting real activity", a
     ok: true,
     isSample: true,
     creditsUsed: 0,
-    remainingCredits: 100,
+    remainingCredits: 0,
     creditsCharged: 0,
-    creditsRemaining: 100,
+    creditsRemaining: 0,
   });
   expect(await post("credits/balance", undefined, key)).toMatchObject({
-    creditsRemaining: 100,
+    creditsRemaining: 0,
   });
   expect(atob(compiled.xlsxBase64).startsWith("PK")).toBe(true);
   expect(compiled.chartsSvg[0]).toContain("November close");
@@ -499,7 +508,7 @@ it("serves discovery routes and accepts notifications without response bodies", 
   expect(r.status).toBe(202);
 });
 
-it("tracks anonymous callers by IP independently", async () => {
+it("does not grant credits by rotating IP addresses", async () => {
   const run = (ip: string) =>
     exports.default
       .fetch(origin + "/api/v1/compile", {
@@ -508,22 +517,12 @@ it("tracks anonymous callers by IP independently", async () => {
         body: JSON.stringify({ sheets: [{ name: "S", rows: [[2]] }] }),
       })
       .then((r) => r.json<{ creditsRemaining: number }>());
-  expect((await run("192.0.2.10")).creditsRemaining).toBe(99);
-  expect((await run("192.0.2.10")).creditsRemaining).toBe(98);
-  expect((await run("192.0.2.11")).creditsRemaining).toBe(99);
+  expect((await run("192.0.2.10")).creditsRemaining).toBe(0);
+  expect((await run("192.0.2.10")).creditsRemaining).toBe(0);
+  expect((await run("192.0.2.11")).creditsRemaining).toBe(0);
 });
 it("returns 402 without artifacts at exhaustion and allows free verification", async () => {
   const key = crypto.randomUUID();
-  const ledger = env.BILLING_LEDGER.getByName("global-v1");
-  const digest = await crypto.subtle.digest(
-    "SHA-256",
-    new TextEncoder().encode("key:" + key),
-  );
-  await Promise.all(
-    Array.from({ length: 100 }, () =>
-      ledger.debit(Buffer.from(digest).toString("hex")),
-    ),
-  );
   const spy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response());
   const headers = { "x-ops-telemetry-test": "1" };
   const custom = { ...sample, report: false };
@@ -534,6 +533,7 @@ it("returns 402 without artifacts at exhaustion and allows free verification", a
     key,
     headers,
   );
+  expect(mcp.status).toBe(402);
   const mcpBody = JSON.parse(mcp.result.content[0].text);
   expect(mcpBody).toMatchObject({
     error: "OUT_OF_CREDITS",
@@ -661,7 +661,7 @@ it("offers a hero sample link and a runnable anonymous compile alongside client 
   expect(html).toMatch(/checkout\/CS5H[^]*?<\/a\s*>\s*<details class="price-feedback">/);
   const hero = html.split('<section class="hero">')[1].split("</section>")[0];
   expect(hero).toContain('href="#editor"');
-  expect(hero).toContain("100 free credits without a card");
+  expect(hero).toContain("Each custom download costs one credit");
   expect(hero.replace(/\s+/g, " ")).toContain(
     "Samples and formula checks are free.",
   );
@@ -737,6 +737,7 @@ it.each(["REST", "MCP"])(
   async (transport) => {
     const spy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response());
     const key = crypto.randomUUID();
+    await fund(key);
     const book = {
       sheets: [{ name: "PrivateSheet", rows: [[73491, "=A1*2"]] }],
     };
@@ -942,7 +943,8 @@ it.each(["spec", "workbook"])(
     expect(JSON.parse(r.result.content[0].text).values["Data!B1"]).toBe(4);
     expect(await post("compile", input)).toMatchObject({
       isSample: false,
-      creditsCharged: 1,
+      status: 402,
+      creditsCharged: 0,
     });
     expect(await post("compile", { [wrapper]: sample })).toMatchObject({
       isSample: true,
@@ -1318,7 +1320,7 @@ it("serves machine-readable server card, llms.txt, and /api/v1/config with live 
     "https://clearsheet.pistacks.com/.well-known/mcp/server-card.json",
   );
   expect(cfg.discovery.llmsTxt).toBe("https://clearsheet.pistacks.com/llms.txt");
-  expect(cfg.pricing.freeCredits).toBe(100);
+  expect(cfg.pricing.freeCredits).toBe(0);
   expect(cfg.pricing.packs.map((p) => p.checkoutUrl)).toEqual([
     packs.CS5H.checkoutUrl,
     packs.CS2K.checkoutUrl,
@@ -1597,12 +1599,12 @@ it("returns actionable -32602 repairHint, minimalValidExample, and Polar upgrade
       sheets: [{ name: "Sheet1", rows: expect.any(Array) }],
     });
     expect(r.error?.data?.upgrade).toMatchObject({
-      freeCredits: 100,
+      freeCredits: 0,
       CS5H: packs.CS5H.checkoutUrl,
       CS2K: packs.CS2K.checkoutUrl,
     });
 
-    expect(r.error.data.repairHint).toContain(packs.CS5H.polarUrl);
+    expect(r.error.data.repairHint).not.toContain(packs.CS5H.polarUrl);
     expect(r.error.data.repairHint).toContain(JSON.stringify(r.error.data.minimalValidExample));
     // The returned minimalValidExample must itself be valid and runnable
     const retry = await request(
@@ -2111,9 +2113,9 @@ it("shares one atomic claim across licenses and receipts and one final credit ac
   expect(claims.map((c) => c.creditsAdded).sort()).toEqual([0, 500]);
   const ledger = env.BILLING_LEDGER.getByName("global-v1"),
     id = await hash("key:" + key);
-  for (let i = 0; i < 599; i += 25)
+  for (let i = 0; i < 499; i += 25)
     await Promise.all(
-      Array.from({ length: Math.min(25, 599 - i) }, () => ledger.debit(id)),
+      Array.from({ length: Math.min(25, 499 - i) }, () => ledger.debit(id)),
     );
   const custom = { ...sample, report: false };
   expect((await post("verify", custom, key)).creditsRemaining).toBe(1);
@@ -2139,7 +2141,7 @@ it.each(["order.refunded", "benefit_grant.revoked"])(
         g = grant(p.id, crypto.randomUUID());
       if (!early) {
         await hook("order.paid", p);
-        expect((await recover(p.id, key)).creditsRemaining).toBe(2600);
+        expect((await recover(p.id, key)).creditsRemaining).toBe(2500);
       }
       await hook(type, type === "order.refunded" ? p : g);
       await hook("order.paid", p);
@@ -2147,7 +2149,7 @@ it.each(["order.refunded", "benefit_grant.revoked"])(
       expect((await recover(p.id, key)).status).toBe(400);
       expect(
         (await post("credits/balance", undefined, key)).creditsRemaining,
-      ).toBe(2100);
+      ).toBe(2000);
     }
   },
 );
@@ -2187,7 +2189,7 @@ it("offers both pack redirects and upgrade metadata throughout MCP", async () =>
       method,
     });
     expect(r.result._meta.upgrade).toMatchObject({
-      freeCredits: 100,
+      freeCredits: 0,
       wiseB2bUrl: expect.stringContaining("Wise"),
       CS5H: packs.CS5H.checkoutUrl,
       CS2K: packs.CS2K.checkoutUrl,
@@ -2299,7 +2301,7 @@ it("repairs invalid MCP sheets without run telemetry or billing", async () => {
     expect(String(init?.body)).not.toContain("Private");
   }
   expect((await post("credits/balance", undefined, key)).creditsRemaining).toBe(
-    100,
+    0,
   );
 });
 
@@ -2348,6 +2350,10 @@ it("redirects probes and fabricated referrers without counting or setting cookie
     expect(await checkoutRequest(path, navigation, "HEAD")).toBeNull();
     expect(await checkoutRequest(path, {})).toBeNull();
     const probes: Record<string, string>[] = [
+      { Referer: "" },
+      { Referer: "https://clearsheet.example.evil.test/" },
+      { Referer: origin + "/?preview" },
+      { "X-PiStack-Internal": "1" },
       { "CF-Connecting-IP": "" },
       { "Sec-Fetch-Site": "cross-site" },
       { "Sec-Fetch-Site": "same-site" },
@@ -2388,6 +2394,7 @@ it.each(checkoutPaths)(
         }),
       ).toBeNull();
     }
+    await checkoutRequest("/checkout/29", navigation);
     expect(spy).toHaveBeenCalledTimes(1);
     const init = spy.mock.calls[0][1];
     expect(new Headers(init?.headers).has("Referer")).toBe(false);
@@ -2558,7 +2565,7 @@ it("rejects malformed workbook arguments without recording runs or charging", as
     expect(String(init?.body)).not.toContain("Private");
   }
   expect((await post("credits/balance", undefined, key)).creditsRemaining).toBe(
-    100,
+    0,
   );
 });
 
@@ -2613,7 +2620,7 @@ it("rejects empty sheets and ambiguous envelopes before charging on both transpo
     });
   }
   expect((await post("credits/balance", undefined, key)).creditsRemaining).toBe(
-    100,
+    0,
   );
 });
 
@@ -2745,7 +2752,7 @@ it("never charges for inferred worksheets containing only metadata", async () =>
     const r = await request("/mcp", toolCall("compile_verified_xlsx", args), key);
     expect(r.error.code).toBe(-32602);
   }
-  expect((await post("credits/balance", undefined, key)).creditsRemaining).toBe(100);
+  expect((await post("credits/balance", undefined, key)).creditsRemaining).toBe(0);
 });
 
 it("attributes rejected positional calls without reading arbitrary values", async () => {
@@ -2759,4 +2766,37 @@ it("attributes rejected positional calls without reading arbitrary values", asyn
     stage: "mcp_call", toolName: "unknown", clientInfo: { name: "unknown" },
   });
   expect(JSON.stringify(spy.mock.calls)).not.toContain("Private");
+});
+
+it("counts only same-origin browser attempts and completed custom downloads", async () => {
+  const spy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response());
+  const key = crypto.randomUUID();
+  const headers = {
+    ...navigation, Referer: origin + "/", Origin: origin, "x-ops-telemetry-test": "1",
+    "Sec-Fetch-Mode": "cors", "Sec-Fetch-Dest": "empty",
+  };
+  const custom = { sheets: [{ name: "Private", rows: [[5]] }] };
+  const compile = (extra = {}) => request("/api/v1/compile", custom, key, { ...headers, ...extra });
+  await compile();
+  await fund(key);
+  await compile();
+  await request("/api/v1/compile", sample, key, headers);
+  for (const extra of [
+    { Referer: "https://other.example/" }, { "X-PiStack-Internal": "1" },
+    { "CF-Connecting-IP": "" }, { "User-Agent": "Mozilla/5.0 HeadlessChrome" },
+    { Referer: origin + "/?preview" }, { Purpose: "prefetch" },
+  ]) await compile(extra);
+  const events = spy.mock.calls.map(([, init]) => JSON.parse(String(init?.body)))
+    .filter(e => e.stage?.startsWith("export"));
+  expect(events.map(e => e.stage)).toEqual(["export_attempt", "export_attempt", "export"]);
+  for (const e of events) expect(e.ipHash).toMatch(/^[a-f0-9]{16}$/);
+});
+
+it("ignores unused pre-paywall grants without a legacy purchase", async () => {
+  const ledger = env.BILLING_LEDGER.getByName("unpaid");
+  await runInDurableObject(ledger, (_, state) => {
+    state.storage.sql.exec("INSERT INTO accounts VALUES('trial',99)");
+  });
+  expect(await ledger.balance("trial")).toBe(0);
+  expect(await ledger.debit("trial")).toBeNull();
 });

@@ -1,3 +1,4 @@
+import { hash } from "../src/engine/xlsxWriter";
 import { describe, expect, it } from "vitest";
 import { env } from "cloudflare:workers";
 import {
@@ -340,6 +341,33 @@ describe("Pillar 2: Worker audit routes, capability auth, and transactional CAS 
     await waitOnExecutionContext(ctx);
     return res;
   }
+
+  it("charges one credit for each uploaded report and withholds every unpaid format", async () => {
+    const form = new FormData();
+    form.set("file1", new File(["Name,Value\nTest,42\n"], "sample.csv"));
+    const created = await callWorker("/api/audit/workspaces", { method: "POST", body: form });
+    const { workspaceId, accessToken } = await created.json<any>();
+    const key = crypto.randomUUID();
+    const id = await hash("key:" + key);
+    const ledger = env.BILLING_LEDGER.getByName("global-v1");
+    const get = (format: string) => callWorker(`/api/audit/workspaces/${workspaceId}/export/${format}`, {
+      headers: { Authorization: "Bearer " + key, "X-Audit-Token": accessToken, "X-ClearSheet-Sample": "1" },
+    });
+    const formats = ["xlsx", "md", "csv", "html"];
+    for (const format of formats) {
+      const denied = await get(format);
+      expect(denied.status).toBe(402);
+      expect(denied.headers.has("Content-Disposition")).toBe(false);
+      expect(await denied.json()).toMatchObject({ creditsCharged: 0, upgrade: {
+        receiptLookup: expect.stringContaining("/recover"), wiseB2bUrl: expect.stringContaining("Wise"),
+      } });
+    }
+    const receipt = crypto.randomUUID();
+    await ledger.paid(crypto.randomUUID(), "CS5H", receipt);
+    await ledger.redeem(id, { receipt });
+    for (const format of formats) expect((await get(format)).status).toBe(200);
+    expect(await ledger.balance(id)).toBe(496);
+  });
 
   it("enforces capability-token auth, sets __Host- Secure cookie, applies CAS proposals, exports, and deletes", async () => {
     // 1. Create sample workspace

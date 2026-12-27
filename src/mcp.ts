@@ -33,11 +33,8 @@ export const minimalChartExample = {
 const workbookExample = JSON.stringify(minimalWorkbookExample);
 const chartExample = JSON.stringify(minimalChartExample);
 const upgradeSummary =
-  " Upgrade credits (100 free included): $10 one-time (500 credits, CS5H) " +
+  " Upgrade credits: $10 one-time (500 credits, CS5H) " +
   packs.CS5H.checkoutUrl +
-  " (Polar: " +
-  packs.CS5H.polarUrl +
-  ")" +
   " | $29 (2,000 credits, CS2K) " +
   packs.CS2K.checkoutUrl;
 export const upgradeInfo = {
@@ -52,7 +49,7 @@ export const upgradeInfo = {
   verifyCostCredits: 0,
   chartCostCredits: 0,
   sampleCompileCostCredits: 0,
-  freeCredits: 100,
+  freeCredits: 0,
   defaultPack: "CS5H",
   packs: publicPacks,
   CS5H: packs.CS5H.checkoutUrl,
@@ -66,7 +63,7 @@ const definitions = [
     "compile",
     "Create an Excel workbook with cached results. Pass " +
       workbookExample +
-      ". Unmodified built-in samples are free. Other successful compiles cost one credit (100 free credits included).",
+      ". Unmodified built-in samples are free. Other successful compiles cost one credit.",
     workbook,
   ],
   [
@@ -799,11 +796,11 @@ export async function rpc(
             : data,
       },
     });
-  const send = (result: object) =>
+  const send = (result: object, status = 200) =>
     Response.json({
       ...base,
       result: { ...result, _meta: { upgrade: upgradeInfo } },
-    });
+    }, { status });
   if (!r.success) return error(-32600, "Invalid request");
   const { id, method, params = {} } = r.data;
   if (id === undefined) return new Response(null, { status: 202 });
@@ -906,7 +903,7 @@ export async function rpc(
     return send({
       content: [{ type: "text", text: JSON.stringify(result) }],
       isError: !result.ok,
-    });
+    }, "error" in result && result.error === "OUT_OF_CREDITS" ? 402 : 200);
   } catch (e) {
     const message = badInput(e);
     const { hint, data } = buildErrorDetails(

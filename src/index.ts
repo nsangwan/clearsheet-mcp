@@ -55,7 +55,7 @@ const publicConfig = {
     redeem: root + "/api/v1/credits/redeem",
   },
   pricing: {
-    freeCredits: 100,
+    freeCredits: 0,
     compileCostCredits: 1,
     verifyCostCredits: 0,
     chartCostCredits: 0,
@@ -87,7 +87,7 @@ const llmsTxt = [
   "- Redeem Polar license key: POST " + root + "/api/v1/credits/redeem",
   "",
   "## Pricing & Credits",
-  "- Free tier: 100 free compile credits (no card required); formula verification, SVG charts, and built-in samples are always free.",
+  "- Free tier: formula verification, SVG charts, and built-in samples are always free.",
   ...publicPacks.map(
     (p) =>
       `- ${p.id}: ${p.credits} credits for $${p.priceUsd} one-time — ${p.checkoutUrl}`,
@@ -166,15 +166,24 @@ function mcpClient(request: Request, name: unknown) {
   return mcpClients.includes(normalized) ? normalized : "unknown";
 }
 
-function isCheckoutClick({ method, headers }: Request) {
-  // Referrers are optional (noreferrer links) and never prove activation.
+function humanBrowser(request: Request, navigation = false) {
+  const { headers } = request;
+  const url = new URL(request.url);
+  if (url.origin !== root && !(url.hostname === "clearsheet.example" &&
+    headers.get("x-ops-telemetry-test") === "1")) return false;
+  const ref = URL.canParse(headers.get("Referer") ?? "")
+    ? new URL(headers.get("Referer")!) : null;
+  if (ref?.origin !== url.origin || (headers.has("Origin") && headers.get("Origin") !== url.origin)) return false;
+  if (["qa", "internal", "preview", "sample", "replay"].some(key =>
+    ref.searchParams.has(key) || url.searchParams.has(key))) return false;
   const ua = headers.get("User-Agent") ?? "";
   return (
-    method === "GET" &&
+    headers.get("X-PiStack-Internal") !== "1" &&
     !!headers.get("CF-Connecting-IP") &&
-    headers.get("Sec-Fetch-Mode") === "navigate" &&
-    headers.get("Sec-Fetch-Dest") === "document" &&
-    headers.get("Sec-Fetch-User") === "?1" &&
+    (!navigation || (request.method === "GET" &&
+      headers.get("Sec-Fetch-Mode") === "navigate" &&
+      headers.get("Sec-Fetch-Dest") === "document" &&
+      headers.get("Sec-Fetch-User") === "?1")) &&
     headers.get("Sec-Fetch-Site") === "same-origin" &&
     /^Mozilla\/5\.0\b/i.test(ua) &&
     !/bot|crawler|spider|preview|headless|lighthouse|slurp|facebookexternalhit|curl|wget|python|httpclient/i.test(
@@ -183,11 +192,20 @@ function isCheckoutClick({ method, headers }: Request) {
     !["Purpose", "Sec-Purpose", "X-Purpose", "X-Moz"].some((name) =>
       /prefetch|prerender|preview/i.test(headers.get(name) ?? ""),
     ) &&
-    !headers
+    (!navigation || !headers
       .get("Cookie")
       ?.split(";")
-      .some((part) => part.trim() === checkoutCookie + "=1")
+      .some((part) => part.trim() === checkoutCookie + "=1"))
   );
+}
+
+function trackExport(ctx: ExecutionContext, request: Request, stage: "export_attempt" | "export") {
+  if (!humanBrowser(request)) return;
+  const path = new URL(request.url).pathname;
+  emitOps(ctx, request, {
+    app: OPS_APP, kind: "funnel", stage,
+    route: path.startsWith("/api/audit/") ? "/api/audit/export" : path,
+  });
 }
 
 const worker = {
@@ -196,8 +214,14 @@ const worker = {
       path = url.pathname,
       method = request.method;
     if (path.startsWith("/agents/") || path.startsWith("/api/audit/")) {
-      const auditResp = await handleAuditRoutes(request, env);
+      const auditResp = await handleAuditRoutes(request, env, stage => trackExport(ctx, request, stage));
       if (auditResp) return auditResp;
+    }
+    // A zero-balance preview offers an unlock link without compiling or losing the preview.
+    if (path === "/api/v1/export-attempt" && method === "POST") {
+      if (request.headers.get("Origin") !== url.origin) return failure("Origin rejected", 403);
+      trackExport(ctx, request, "export_attempt");
+      return new Response(null, { status: 204 });
     }
     if (path === "/api/price-feedback") {
       if (method !== "POST")
@@ -305,8 +329,13 @@ const worker = {
             "Cache-Control": "no-store",
             "Referrer-Policy": "no-referrer",
           });
-          if (isCheckoutClick(request)) {
-            event("upgrade_click");
+          if (humanBrowser(request, true)) {
+            // Deduplicate even parallel navigations before a browser stores the cookie.
+            ctx.waitUntil((async () => {
+              const visitor = await hash("click:" + request.headers.get("CF-Connecting-IP") + ":" + request.headers.get("User-Agent"));
+              if (await env.BILLING_LEDGER.getByName("global-v1").firstClick(visitor))
+                event("upgrade_click");
+            })().catch(() => {}));
             headers.set(
               "Set-Cookie",
               checkoutCookie +
@@ -633,17 +662,9 @@ const worker = {
             ...billing(await balance(), 0),
           };
         }
+        if (!isSample) trackExport(ctx, request, "export_attempt");
         const chartsSvg = (spec.charts ?? []).map((c) => render(c, book));
-        const bytes = writeXlsx(book);
-        verification.checksumSha256 = await hash(bytes);
-        const htmlReport = spec.report ? report(book, chartsSvg) : null;
-        let binary = "";
-        for (let i = 0; i < bytes.length; i += 16384)
-          binary += String.fromCharCode(...bytes.subarray(i, i + 16384));
-        const xlsxBase64 = btoa(binary);
-        const remaining = isSample ? await balance() : await ledger.debit(id);
-        if (remaining === null)
-          return {
+        const paymentRequired = () => ({
             ok: false,
             error: "OUT_OF_CREDITS",
             repairHint:
@@ -658,7 +679,18 @@ const worker = {
             upgrade: upgradeGuide,
             verification,
             ...billing(0, 0),
-          };
+        });
+        if (!isSample && !(await balance())) return paymentRequired();
+        const bytes = writeXlsx(book);
+        verification.checksumSha256 = await hash(bytes);
+        const htmlReport = spec.report ? report(book, chartsSvg) : null;
+        let binary = "";
+        for (let i = 0; i < bytes.length; i += 16384)
+          binary += String.fromCharCode(...bytes.subarray(i, i + 16384));
+        const xlsxBase64 = btoa(binary);
+        const remaining = isSample ? await balance() : await ledger.debit(id);
+        if (remaining === null) return paymentRequired();
+        if (!isSample) trackExport(ctx, request, "export");
         return {
           ok: true,
           verification,

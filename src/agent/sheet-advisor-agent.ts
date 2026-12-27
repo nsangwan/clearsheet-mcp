@@ -1538,7 +1538,7 @@ export class SheetAdvisorAgent extends AIChatAgent<Env, AdvisorPresentationState
     const ws = this.getWorkspaceRow()!;
     if (ws.chat_turns >= AUDIT_LIMITS.maxChatTurnsPerWorkspace) {
       return new Response(
-        `This workspace reached the ${AUDIT_LIMITS.maxChatTurnsPerWorkspace}-turn AI review limit. All deterministic audit findings and exports remain fully available.`,
+        `This workspace reached the ${AUDIT_LIMITS.maxChatTurnsPerWorkspace}-turn AI review limit. All audit findings and exports remain fully available.`,
         { status: 429 },
       );
     }
@@ -1561,7 +1561,7 @@ export class SheetAdvisorAgent extends AIChatAgent<Env, AdvisorPresentationState
     const aiBinding = this.env.AI;
     if (!aiBinding) {
       return new Response(
-        `AI model binding is unavailable in this environment. Deterministic summary (v${snap.summary.revision}): ${snap.summary.counts.openBlockers} open blockers, ${snap.summary.counts.openHigh} high findings, ${snap.summary.counts.materialVariances} material variances.`,
+        `AI model binding is unavailable in this environment. Audit summary (v${snap.summary.revision}): ${snap.summary.counts.openBlockers} open blockers, ${snap.summary.counts.openHigh} high findings, ${snap.summary.counts.materialVariances} material variances.`,
         { status: 503 },
       );
     }
